@@ -1,43 +1,58 @@
-# =============================================================
-# Dockerfile.dev — TupiLingo Django Backend (DESENVOLVIMENTO)
-# Imagem única sem multi-stage: hot reload via volume mount
-# =============================================================
+# syntax=docker/dockerfile:1.7
+# ==============================================================================
+# Fase 1: Builder (Instalação de dependências com uv)
+# ==============================================================================
+FROM python:3.13-slim-bookworm AS builder
 
-FROM python:3.13-slim
+# Configurações do uv e Python
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy
+
+# Instalar o uv
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
 
 WORKDIR /app
 
-# Dependências de sistema (igual ao runner de produção)
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    gcc \
-    libpq-dev \
-    libpq5 \
-    tesseract-ocr \
-    tesseract-ocr-por \
-    poppler-utils \
-    curl \
-    && rm -rf /var/lib/apt/lists/*
-
-# Instala dependências Python
+# Primeiro copiamos apenas os arquivos de dependência para aproveitar o cache
+# Note: Como o projeto atual usa requirements.txt, manteremos ele por enquanto.
 COPY requirements.txt .
-RUN pip install --upgrade pip \
-    && pip install --no-cache-dir -r requirements.txt
 
-# Copia o código (será sobrescrito pelo volume mount no dev)
-COPY . .
+# Instalar dependências usando o cache do uv e BuildKit
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv pip install --system --no-cache-dir -r requirements.txt
 
-# Entrypoint de desenvolvimento
-COPY docker/django/entrypoint.sh /entrypoint.sh
-RUN chmod +x /entrypoint.sh
-
-# Cria diretórios necessários
-RUN mkdir -p /app/staticfiles /app/media /app/pdfs /app/logs
+# ==============================================================================
+# Fase 2: Runtime (Imagem Final de Desenvolvimento)
+# ==============================================================================
+FROM python:3.13-slim-bookworm
 
 ENV PYTHONUNBUFFERED=1 \
-    PYTHONDONTWRITEBYTECODE=1 \
-    DJANGO_SETTINGS_MODULE=config.settings.development \
-    PYTHONPATH=/app
+    PYTHONDONTWRITEBYTECODE=1
 
-EXPOSE 8000
+# Instalar dependências de sistema mínimas que o runtime possa precisar
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libpq-dev \
+    tesseract-ocr \
+    tesseract-ocr-por \
+    && rm -rf /var/lib/apt/lists/*
 
+WORKDIR /app
+
+# Copiar bibliotecas instaladas na fase builder
+COPY --from=builder --link /usr/local/lib/python3.13/site-packages /usr/local/lib/python3.13/site-packages
+COPY --from=builder --link /usr/local/bin /usr/local/bin
+
+# Copiar o entrypoint script
+COPY --link docker/django/entrypoint.sh /entrypoint.sh
+RUN chmod +x /entrypoint.sh
+
+# Copiar o restante do código
+COPY --link . .
+
+# Usamos o script como entrypoint
 ENTRYPOINT ["/entrypoint.sh"]
+
+# Comando padrão para desenvolvimento
+CMD ["python", "manage.py", "runserver", "0.0.0.0:8000"]
