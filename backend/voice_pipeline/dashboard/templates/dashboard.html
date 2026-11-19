@@ -1,0 +1,2934 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TUPILINGO // VOICE PIPELINE OBSERVATORY</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+  <style>
+    :root {
+      --bg-canvas: #090a0f;
+      --bg-surface: #10121a;
+      --bg-elevated: #141722;
+      --bg-hover: #161924;
+      --border-subtle: #232736;
+      --border-strong: #31374d;
+      --text-primary: #f3f4f6;
+      --text-secondary: #9ca3af;
+      --text-muted: #6b7280;
+      --emerald: #10b981;
+      --emerald-dim: rgba(16, 185, 129, 0.14);
+      --cyan: #06b6d4;
+      --cyan-dim: rgba(6, 182, 212, 0.14);
+      --violet: #8b5cf6;
+      --violet-dim: rgba(139, 92, 246, 0.14);
+      --amber: #f59e0b;
+      --amber-dim: rgba(245, 158, 11, 0.14);
+      --red: #ef4444;
+      --red-dim: rgba(239, 68, 68, 0.14);
+      --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      --font-mono: "JetBrains Mono", "Cascadia Code", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --radius: 8px;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      background-color: var(--bg-canvas);
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .mono {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Sticky Top Header */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background: rgba(9, 10, 15, 0.92);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border-subtle);
+      padding: 12px 24px;
+    }
+
+    .topbar-inner {
+      max-width: 1560px;
+      margin: 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .brand-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: var(--emerald);
+      box-shadow: 0 0 10px rgba(16, 185, 129, 0.75);
+      flex-shrink: 0;
+    }
+
+    .brand-title {
+      font-family: var(--font-mono);
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      color: var(--text-primary);
+      white-space: nowrap;
+    }
+
+    .telemetry-pills {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-secondary);
+      white-space: nowrap;
+    }
+
+    .pill-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--text-muted);
+    }
+
+    .pill--ok {
+      border-color: rgba(16, 185, 129, 0.35);
+      color: #a7f3d0;
+      background: rgba(16, 185, 129, 0.08);
+    }
+    .pill--ok .pill-dot { background: var(--emerald); }
+
+    .pill--cyan {
+      border-color: rgba(6, 182, 212, 0.35);
+      color: #a5f3fc;
+      background: rgba(6, 182, 212, 0.08);
+    }
+    .pill--cyan .pill-dot { background: var(--cyan); }
+
+    .pill--warn {
+      border-color: rgba(245, 158, 11, 0.38);
+      color: #fde68a;
+      background: rgba(245, 158, 11, 0.09);
+    }
+    .pill--warn .pill-dot { background: var(--amber); }
+
+    .pill--danger {
+      border-color: rgba(239, 68, 68, 0.45);
+      color: #fecaca;
+      background: rgba(239, 68, 68, 0.12);
+    }
+    .pill--danger .pill-dot { background: var(--red); }
+
+    .actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: 6px;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background-color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+      white-space: nowrap;
+    }
+
+    .btn:hover:not(:disabled) {
+      background: var(--bg-hover);
+      border-color: var(--border-strong);
+    }
+
+    .btn:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+
+    .btn--primary {
+      background: rgba(16, 185, 129, 0.14);
+      border-color: rgba(16, 185, 129, 0.45);
+      color: #d1fae5;
+    }
+
+    .btn--primary:hover:not(:disabled) {
+      background: rgba(16, 185, 129, 0.24);
+      border-color: var(--emerald);
+    }
+
+    .btn--ghost {
+      background: transparent;
+    }
+
+    /* Main Container */
+    .container {
+      max-width: 1560px;
+      margin: 0 auto;
+      padding: 20px 24px 48px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    /* Status Toast / Banner */
+    .status-strip {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 8px 14px;
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius);
+      background: var(--bg-surface);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-secondary);
+    }
+
+    .status-strip strong {
+      color: var(--text-primary);
+      font-weight: 500;
+    }
+
+    /* KPI Grid */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    @media (max-width: 1280px) {
+      .kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    }
+    @media (max-width: 720px) {
+      .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+
+    .kpi-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius);
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      transition: background-color 0.15s ease, border-color 0.15s ease;
+    }
+
+    .kpi-card:hover {
+      background: var(--bg-hover);
+      border-color: var(--border-strong);
+    }
+
+    .kpi-label {
+      font-size: 11px;
+      font-weight: 500;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-secondary);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .kpi-sla {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      padding: 1px 6px;
+      border-radius: 4px;
+      border: 1px solid var(--border-subtle);
+      color: var(--text-muted);
+    }
+
+    .kpi-value {
+      font-family: var(--font-mono);
+      font-size: 22px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      color: var(--text-primary);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .kpi-value--emerald { color: var(--emerald); }
+    .kpi-value--cyan { color: var(--cyan); }
+    .kpi-value--amber { color: var(--amber); }
+    .kpi-value--red { color: var(--red); }
+
+    .kpi-sub {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* Chart Grid */
+    .chart-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+    }
+
+    @media (max-width: 1024px) {
+      .chart-grid { grid-template-columns: 1fr; }
+    }
+
+    .panel {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .panel-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .panel-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-primary);
+      letter-spacing: -0.01em;
+    }
+
+    .panel-subtitle {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+
+    .chart-wrap {
+      position: relative;
+      height: 250px;
+      width: 100%;
+    }
+
+    .chart-wrap canvas {
+      display: block;
+      width: 100% !important;
+      height: 100% !important;
+    }
+
+    .segmented {
+      display: inline-flex;
+      border: 1px solid var(--border-subtle);
+      border-radius: 6px;
+      overflow: hidden;
+      background: var(--bg-canvas);
+    }
+
+    .segmented button {
+      border: none;
+      background: transparent;
+      color: var(--text-secondary);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      padding: 4px 10px;
+      cursor: pointer;
+    }
+
+    .segmented button.active {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
+
+    .variant-strip {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+      padding-top: 4px;
+      border-top: 1px solid var(--border-subtle);
+    }
+
+    .variant-mini {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-secondary);
+    }
+
+    /* Acoustic Inspector */
+    .inspector-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+      gap: 16px;
+      align-items: stretch;
+    }
+
+    @media (max-width: 980px) {
+      .inspector-grid { grid-template-columns: 1fr; }
+    }
+
+    .waveform-box {
+      background: var(--bg-canvas);
+      border: 1px solid var(--border-subtle);
+      border-radius: 6px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .waveform-canvas-wrap {
+      position: relative;
+      height: 118px;
+      width: 100%;
+    }
+
+    #waveformCanvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    #opusPlayer {
+      width: 100%;
+      height: 36px;
+      border-radius: 6px;
+      color-scheme: dark;
+    }
+
+    .inspector-meta {
+      background: var(--bg-canvas);
+      border: 1px solid var(--border-subtle);
+      border-radius: 6px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .inspector-top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .inspector-id {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--cyan);
+      word-break: break-all;
+    }
+
+    .inspector-text {
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--text-primary);
+      margin-top: 2px;
+    }
+
+    .inspector-ipa {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: #e2e8f0;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 5px;
+      padding: 8px 10px;
+      overflow-x: auto;
+    }
+
+    .ipa-compare-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+
+    @media (max-width: 720px) {
+      .ipa-compare-grid { grid-template-columns: 1fr; }
+    }
+
+    .ipa-box {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 5px;
+      padding: 7px 9px;
+      overflow-x: auto;
+    }
+
+    .ipa-box-label {
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-muted);
+      margin-bottom: 4px;
+    }
+
+    .ipa-stream {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 1.5;
+      color: #e2e8f0;
+      word-break: break-word;
+    }
+
+    .ipa-tok {
+      display: inline-block;
+      padding: 0 2px;
+      border-radius: 3px;
+      margin-right: 1px;
+    }
+
+    .ipa-tok--match {
+      color: #a7f3d0;
+    }
+
+    .ipa-tok--diff {
+      background: rgba(239, 68, 68, 0.18);
+      color: #fca5a5;
+      border-bottom: 1px solid rgba(239, 68, 68, 0.7);
+    }
+
+    .ipa-tok--warn {
+      background: rgba(245, 158, 11, 0.18);
+      color: #fcd34d;
+      border-bottom: 1px solid rgba(245, 158, 11, 0.7);
+    }
+
+    .physical-bars {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+
+    .phys-bar-item {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 5px;
+      padding: 6px 8px;
+    }
+
+    .phys-bar-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 10px;
+      color: var(--text-secondary);
+      margin-bottom: 5px;
+      font-family: var(--font-mono);
+    }
+
+    .phys-track {
+      width: 100%;
+      height: 6px;
+      background: #1a1e2e;
+      border-radius: 999px;
+      overflow: hidden;
+    }
+
+    .phys-fill {
+      height: 100%;
+      border-radius: 999px;
+      transition: width 0.2s ease;
+    }
+
+    .phys-fill--ok { background: var(--emerald); }
+    .phys-fill--warn { background: var(--amber); }
+    .phys-fill--bad { background: var(--red); }
+    .phys-fill--na { background: var(--text-muted); opacity: 0.35; }
+
+    .phys-mini {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      min-width: 112px;
+    }
+
+    .phys-mini-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--text-secondary);
+    }
+
+    .phys-mini-track {
+      flex: 1 1 auto;
+      height: 4px;
+      background: #1a1e2e;
+      border-radius: 999px;
+      overflow: hidden;
+    }
+
+    .inspector-metrics {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 8px;
+    }
+
+    .select--compact {
+      min-width: 148px;
+      padding: 6px 9px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+    }
+
+    .badge--engine {
+      background: rgba(6, 182, 212, 0.12);
+      color: #a5f3fc;
+      border-color: rgba(6, 182, 212, 0.32);
+    }
+
+    .badge--format {
+      background: rgba(16, 185, 129, 0.12);
+      color: #a7f3d0;
+      border-color: rgba(16, 185, 129, 0.32);
+    }
+
+    .badge--lufs {
+      background: rgba(139, 92, 246, 0.12);
+      color: #ddd6fe;
+      border-color: rgba(139, 92, 246, 0.32);
+    }
+
+    .metric-cell {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 5px;
+      padding: 6px 8px;
+    }
+
+    .metric-cell-label {
+      font-size: 10px;
+      text-transform: uppercase;
+      color: var(--text-muted);
+      letter-spacing: 0.04em;
+    }
+
+    .metric-cell-val {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .inspector-reason {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-secondary);
+      border-top: 1px solid var(--border-subtle);
+      padding-top: 8px;
+    }
+
+    /* Filter Bar & Auditable Table */
+    .filter-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .input, .select {
+      background: var(--bg-canvas);
+      border: 1px solid var(--border-subtle);
+      border-radius: 6px;
+      color: var(--text-primary);
+      padding: 7px 11px;
+      font-size: 12px;
+      outline: none;
+      transition: border-color 0.15s ease;
+    }
+
+    .input {
+      flex: 1 1 260px;
+      min-width: 200px;
+      font-family: var(--font-mono);
+    }
+
+    .select {
+      font-family: var(--font-sans);
+      min-width: 170px;
+    }
+
+    .input:focus, .select:focus {
+      border-color: var(--cyan);
+    }
+
+    .table-wrap {
+      overflow-x: auto;
+      border: 1px solid var(--border-subtle);
+      border-radius: 6px;
+      background: var(--bg-canvas);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      text-align: left;
+    }
+
+    thead th {
+      position: sticky;
+      top: 0;
+      background: var(--bg-elevated);
+      border-bottom: 1px solid var(--border-subtle);
+      padding: 9px 10px;
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--text-secondary);
+      white-space: nowrap;
+    }
+
+    tbody tr {
+      border-bottom: 1px solid rgba(35, 39, 54, 0.7);
+      cursor: pointer;
+      transition: background-color 0.12s ease;
+    }
+
+    tbody tr:hover {
+      background: var(--bg-hover);
+    }
+
+    tbody tr.selected {
+      background: rgba(6, 182, 212, 0.08);
+    }
+
+    tbody td {
+      padding: 8px 10px;
+      font-size: 12px;
+      vertical-align: middle;
+      white-space: nowrap;
+    }
+
+    .td-wrap {
+      white-space: normal;
+      min-width: 160px;
+      max-width: 280px;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 8px;
+      border-radius: 4px;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      border: 1px solid transparent;
+    }
+
+    .badge--approved {
+      background: var(--emerald-dim);
+      color: #6ee7b7;
+      border-color: rgba(16, 185, 129, 0.35);
+    }
+
+    .badge--bunker {
+      background: var(--red-dim);
+      color: #fca5a5;
+      border-color: rgba(239, 68, 68, 0.35);
+    }
+
+    .badge--gemini {
+      background: var(--amber-dim);
+      color: #fcd34d;
+      border-color: rgba(245, 158, 11, 0.35);
+    }
+
+    .badge--pending {
+      background: rgba(107, 114, 128, 0.16);
+      color: #d1d5db;
+      border-color: rgba(107, 114, 128, 0.35);
+    }
+
+    .badge--classico {
+      background: var(--cyan-dim);
+      color: #67e8f9;
+      border-color: rgba(6, 182, 212, 0.35);
+    }
+
+    .badge--revitalizado {
+      background: var(--violet-dim);
+      color: #c4b5fd;
+      border-color: rgba(139, 92, 246, 0.35);
+    }
+
+    .btn-play {
+      background: rgba(16, 185, 129, 0.12);
+      border: 1px solid rgba(16, 185, 129, 0.4);
+      color: #a7f3d0;
+      border-radius: 4px;
+      padding: 4px 9px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      cursor: pointer;
+      transition: background-color 0.15s ease;
+    }
+
+    .btn-play:hover {
+      background: rgba(16, 185, 129, 0.25);
+    }
+
+    .btn-play.playing {
+      background: rgba(6, 182, 212, 0.2);
+      border-color: var(--cyan);
+      color: #a5f3fc;
+    }
+
+    .metric-pass { color: var(--emerald); }
+    .metric-fail { color: var(--red); }
+    .metric-muted { color: var(--text-muted); }
+
+    .empty-row {
+      text-align: center;
+      padding: 28px 16px !important;
+      color: var(--text-muted);
+      font-family: var(--font-mono);
+    }
+
+    /* Speaker Strip */
+    .speaker-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .speaker-chip {
+      background: var(--bg-canvas);
+      border: 1px solid var(--border-subtle);
+      border-radius: 6px;
+      padding: 6px 10px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-secondary);
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .speaker-chip strong {
+      color: var(--text-primary);
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <span class="brand-title">TUPILINGO // VOICE PIPELINE OBSERVATORY</span>
+      </div>
+
+      <div class="telemetry-pills">
+        <span class="pill pill--cyan" id="pill-mode">
+          <span class="pill-dot"></span>
+          <span>MODE: REMOTE_GPU</span>
+        </span>
+        <span class="pill" id="pill-tunnel">
+          <span class="pill-dot"></span>
+          <span>Google Colab GPU · Tesla T4 · Cloudflare Tunnel</span>
+        </span>
+        <span class="pill pill--ok" id="pill-breaker">
+          <span class="pill-dot"></span>
+          <span>CB: CLOSED (&lt;20% FAIL)</span>
+        </span>
+        <span class="pill" id="pill-vram">
+          <span class="pill-dot"></span>
+          <span>VRAM: 0 / 15,360 MiB · 15.36 GB Tesla T4</span>
+        </span>
+      </div>
+
+      <div class="actions">
+        <select id="engineSelect" class="select select--compact" aria-label="Synthesis Engine">
+          <option value="auto">Engine: auto</option>
+          <option value="kokoro_ipa">kokoro_ipa</option>
+          <option value="mms_grn_direct">mms_grn_direct</option>
+          <option value="mms_grn_seedvc">mms_grn_seedvc</option>
+        </select>
+        <button class="btn btn--primary" id="btnSynthesize" type="button">Synthesize Batch (+8)</button>
+        <button class="btn" id="btnRefresh" type="button">Refresh</button>
+        <button class="btn btn--ghost" id="btnExportJson" type="button">Export JSON</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div class="status-strip" id="statusStrip">
+      <span id="statusMessage">Initializing observatory telemetry…</span>
+      <span id="statusTimestamp">generated_at: —</span>
+    </div>
+
+    <!-- 6 Compact KPI Cards -->
+    <section class="kpi-grid" aria-label="Pipeline KPIs">
+      <article class="kpi-card" id="kpi-total">
+        <div class="kpi-label">
+          <span>Total Utterances</span>
+          <span class="kpi-sla">WAL</span>
+        </div>
+        <div class="kpi-value" id="kpi-total-val">0</div>
+        <div class="kpi-sub" id="kpi-total-sub">0 approved · 0 rejected</div>
+      </article>
+
+      <article class="kpi-card" id="kpi-approval">
+        <div class="kpi-label">
+          <span>5-Gate Approval Rate</span>
+          <span class="kpi-sla">CB &le; 20%</span>
+        </div>
+        <div class="kpi-value kpi-value--emerald" id="kpi-approval-val">0.0%</div>
+        <div class="kpi-sub" id="kpi-approval-sub">0 / 0 bunker evaluated</div>
+      </article>
+
+      <article class="kpi-card" id="kpi-per">
+        <div class="kpi-label">
+          <span>Weighted PER · 3.0x Tupi</span>
+          <span class="kpi-sla" id="kpi-per-sla">SLA &le; 0.300</span>
+        </div>
+        <div class="kpi-value kpi-value--cyan" id="kpi-per-val">0.000</div>
+        <div class="kpi-sub" id="kpi-per-sub">max 0.000 · raw CTC 0.000</div>
+      </article>
+
+      <article class="kpi-card" id="kpi-mos">
+        <div class="kpi-label">
+          <span>Neural MOS · UTMOS / DNSMOS</span>
+          <span class="kpi-sla" id="kpi-mos-sla">SLA &ge; 3.50 / 3.30</span>
+        </div>
+        <div class="kpi-value" id="kpi-mos-val">0.00 / 0.00</div>
+        <div class="kpi-sub" id="kpi-mos-sub">min 0.00 / 0.00</div>
+      </article>
+
+      <article class="kpi-card" id="kpi-speaker">
+        <div class="kpi-label">
+          <span>ECAPA-TDNN Cosine Sim</span>
+          <span class="kpi-sla" id="kpi-sim-sla">SLA &ge; 0.650</span>
+        </div>
+        <div class="kpi-value" id="kpi-speaker-val">0.000</div>
+        <div class="kpi-sub" id="kpi-speaker-sub">min 0.000 · /ʔ/ — · /ɨ/ —</div>
+      </article>
+
+      <article class="kpi-card" id="kpi-shards">
+        <div class="kpi-label">
+          <span>WebDataset Shards (.tar)</span>
+          <span class="kpi-sla" id="kpi-format-sla">24 kHz FLAC Lossless</span>
+        </div>
+        <div class="kpi-value" id="kpi-shards-val">0</div>
+        <div class="kpi-sub" id="kpi-shards-sub">0.0 kB · 0.0s real audio</div>
+      </article>
+    </section>
+
+    <!-- 4 Interactive Charts -->
+    <section class="chart-grid" aria-label="Observability Charts">
+      <article class="panel">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">5-Gate Security Bunker &amp; Pipeline Funnel</h2>
+            <p class="panel-subtitle">APPROVED_ALL_5_GATES vs GATE_1..5</p>
+          </div>
+          <span class="panel-subtitle" id="funnelSummary">0 evaluated</span>
+        </div>
+        <div class="chart-wrap">
+          <canvas id="gateFunnelChart"></canvas>
+        </div>
+      </article>
+
+      <article class="panel">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">UTMOS vs Weighted PER Scatter Plot</h2>
+            <p class="panel-subtitle" id="scatterSubtitle">SLA Pass Quadrant: PER &le; 0.300 &amp; UTMOS &ge; 3.50</p>
+          </div>
+          <span class="panel-subtitle" id="scatterSummary">0 points</span>
+        </div>
+        <div class="chart-wrap">
+          <canvas id="mosScatterChart"></canvas>
+        </div>
+      </article>
+
+      <article class="panel">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">Comparativo Tupi Clássico vs Revitalizado</h2>
+            <p class="panel-subtitle">Mean UTMOS, DNSMOS, ECAPA Speaker Sim &amp; Approval %</p>
+          </div>
+        </div>
+        <div class="chart-wrap">
+          <canvas id="variantChart"></canvas>
+        </div>
+        <div class="variant-strip" id="variantStrip">
+          <div class="variant-mini"><span style="color: var(--cyan);">TUPI_CLASSICO</span><span id="varClassicoSummary">0 items</span></div>
+          <div class="variant-mini"><span style="color: var(--violet);">TUPI_REVITALIZADO</span><span id="varRevitalizadoSummary">0 items</span></div>
+        </div>
+      </article>
+
+      <article class="panel">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">Distribuição de PER &amp; Trajetória de Qualidade</h2>
+            <p class="panel-subtitle" id="distSubtitle">Weighted Phoneme Error Rate buckets (3.0x Tupi weight)</p>
+          </div>
+          <div class="segmented" role="group" aria-label="Distribution Mode">
+            <button type="button" id="btnBucketPer" class="active">PER Buckets</button>
+            <button type="button" id="btnBucketUtmos">UTMOS Buckets</button>
+          </div>
+        </div>
+        <div class="chart-wrap">
+          <canvas id="trajectoryChart"></canvas>
+        </div>
+      </article>
+    </section>
+
+    <!-- Live Acoustic Inspector & Waveform -->
+    <section class="panel" aria-label="Live Acoustic Inspector">
+      <div class="panel-header">
+        <div>
+          <h2 class="panel-title">Live Acoustic Inspector &amp; WebAudio Waveform</h2>
+          <p class="panel-subtitle">24 kHz Lossless FLAC/WAV Shard Streaming (/api/dashboard/audio/{id}) · Wav2Vec2-XLSR Audit</p>
+        </div>
+        <div class="speaker-list" id="speakerStrip"></div>
+      </div>
+
+      <div class="inspector-grid">
+        <div class="waveform-box">
+          <div class="waveform-canvas-wrap">
+            <canvas id="waveformCanvas"></canvas>
+          </div>
+          <audio id="opusPlayer" controls preload="none"></audio>
+        </div>
+
+        <div class="inspector-meta">
+          <div>
+            <div class="inspector-top">
+              <div>
+                <div class="inspector-id" id="insp-id">No utterance selected</div>
+                <div class="inspector-text" id="insp-text">Select a row or click ▶ Play Audio</div>
+              </div>
+              <div id="insp-badges" style="display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end;"></div>
+            </div>
+
+            <div class="ipa-compare-grid" id="insp-ipa-compare" style="margin-top:8px;">
+              <div class="ipa-box">
+                <div class="ipa-box-label">Expected IPA (FST G2P)</div>
+                <div class="ipa-stream" id="insp-ipa">—</div>
+              </div>
+              <div class="ipa-box">
+                <div class="ipa-box-label">Recognized IPA (Wav2Vec2-XLSR)</div>
+                <div class="ipa-stream" id="insp-rec-ipa">—</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="physical-bars">
+            <div class="phys-bar-item">
+              <div class="phys-bar-head">
+                <span>Glotal /ʔ/ Closure Score</span>
+                <span id="insp-glottal-val">—</span>
+              </div>
+              <div class="phys-track">
+                <div class="phys-fill phys-fill--na" id="insp-glottal-bar" style="width:0%;"></div>
+              </div>
+            </div>
+            <div class="phys-bar-item">
+              <div class="phys-bar-head">
+                <span>/ɨ/ Bark F2 Central Score</span>
+                <span id="insp-central-val">—</span>
+              </div>
+              <div class="phys-track">
+                <div class="phys-fill phys-fill--na" id="insp-central-bar" style="width:0%;"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="inspector-metrics">
+            <div class="metric-cell">
+              <div class="metric-cell-label">PER (3x / Raw)</div>
+              <div class="metric-cell-val" id="insp-per">—</div>
+            </div>
+            <div class="metric-cell">
+              <div class="metric-cell-label">UTMOS</div>
+              <div class="metric-cell-val" id="insp-utmos">—</div>
+            </div>
+            <div class="metric-cell">
+              <div class="metric-cell-label">DNSMOS</div>
+              <div class="metric-cell-val" id="insp-dnsmos">—</div>
+            </div>
+            <div class="metric-cell">
+              <div class="metric-cell-label">Speaker Sim</div>
+              <div class="metric-cell-val" id="insp-sim">—</div>
+            </div>
+            <div class="metric-cell">
+              <div class="metric-cell-label">Format / Rate</div>
+              <div class="metric-cell-val" id="insp-format">—</div>
+            </div>
+            <div class="metric-cell">
+              <div class="metric-cell-label">Loudness / Dur</div>
+              <div class="metric-cell-val" id="insp-lufs">—</div>
+            </div>
+          </div>
+
+          <div class="inspector-reason" id="insp-reason">Shard: — · Gate/Reason: —</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Auditable Utterance Table -->
+    <section class="panel" aria-label="Auditable Utterances">
+      <div class="panel-header">
+        <div>
+          <h2 class="panel-title">Auditable Utterances &amp; 5-Gate Bunker Ledger</h2>
+          <p class="panel-subtitle">Search by Tupi orthography, Expected/Recognized IPA (/ɨ/, /ʔ/, /ᵐb/), engine, speaker ID, or ID</p>
+        </div>
+        <span class="panel-subtitle" id="tableCount">0 rows</span>
+      </div>
+
+      <div class="filter-bar">
+        <input
+          id="searchInput"
+          class="input"
+          type="search"
+          placeholder="Search text, IPA (/ɨ/, /ʔ/, /ᵐb/), engine, speaker or ID..."
+          autocomplete="off"
+        />
+        <select id="variantSelect" class="select" aria-label="Filter by Tupi Variant">
+          <option value="">All Variants</option>
+          <option value="TUPI_CLASSICO">TUPI_CLASSICO</option>
+          <option value="TUPI_REVITALIZADO">TUPI_REVITALIZADO</option>
+        </select>
+        <select id="statusSelect" class="select" aria-label="Filter by Pipeline Status">
+          <option value="">All Statuses</option>
+          <option value="APPROVED_PACKAGED">APPROVED_PACKAGED</option>
+          <option value="BUNKER_REJECTED">BUNKER_REJECTED</option>
+          <option value="GEMINI_REJECTED">GEMINI_REJECTED</option>
+          <option value="STAGE1_SYNTHESIZED">STAGE1_SYNTHESIZED</option>
+          <option value="PENDING">PENDING</option>
+        </select>
+        <button class="btn btn--ghost" id="btnClearFilters" type="button">Reset Filters</button>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>Variant</th>
+              <th>Engine · Format</th>
+              <th>Text (Tupi)</th>
+              <th>Expected vs Recognized IPA</th>
+              <th>Tupi Physical (/ʔ/ · /ɨ/)</th>
+              <th>Gate / Status</th>
+              <th>PER</th>
+              <th>UTMOS</th>
+              <th>DNSMOS</th>
+              <th>Sim</th>
+              <th>Shard</th>
+              <th>Audio</th>
+            </tr>
+          </thead>
+          <tbody id="utterancesTbody">
+            <tr>
+              <td colspan="13" class="empty-row">Loading utterances…</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Stage 3: Neural VITS Fine-Tuning & Tupi TTS API Playground -->
+    <section class="panel" id="stage3Panel" style="margin-top: 16px;">
+      <div class="panel-header" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
+        <div>
+          <h2 class="panel-title">Stage 3 · Neural VITS Fine-Tuning &amp; Tupi TTS API Playground</h2>
+          <p class="panel-subtitle" style="margin:4px 0 0;opacity:0.75;font-size:12px;">
+            Google Colab GPU (Tesla T4 · 15.36 GB VRAM · Cloudflare Tunnel)
+          </p>
+        </div>
+        <span class="pill" id="stage3CheckpointBadge">
+          <span class="pill-dot"></span>
+          <span>CHECKPOINT: NOT LOADED</span>
+        </span>
+      </div>
+
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;margin-top:14px;">
+        <!-- VITS Fine-Tuning Controls -->
+        <div style="border:1px solid rgba(255,255,255,0.08);border-radius:8px;padding:14px;background:rgba(255,255,255,0.02);">
+          <div style="font-size:12px;font-weight:600;letter-spacing:0.04em;text-transform:uppercase;opacity:0.85;margin-bottom:10px;">
+            Neural VITS Fine-Tuning (Colab T4)
+          </div>
+          <div id="stage3TrainReadout" style="font-family:monospace;font-size:12px;line-height:1.6;margin-bottom:12px;opacity:0.9;">
+            <div>Approved Samples: <strong id="stage3SamplesCount">—</strong></div>
+            <div>Epochs: <strong id="stage3EpochsRun">—</strong> · Loss: <strong id="stage3LossDelta">— → —</strong></div>
+            <div>Checkpoint: <strong id="stage3CheckpointPath">—</strong></div>
+          </div>
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <label for="stage3EpochsInput" style="font-size:12px;opacity:0.8;">Epochs:</label>
+            <input id="stage3EpochsInput" type="number" min="1" max="50" value="3" class="select select--compact" style="width:72px;" />
+            <button class="btn btn--primary" id="btnTrainColab" type="button">Treinar Rede VITS no Colab</button>
+          </div>
+          <div id="stage3TrainFeedback" style="font-size:12px;margin-top:8px;opacity:0.8;"></div>
+        </div>
+
+        <!-- Tupi TTS API Playground -->
+        <div style="border:1px solid rgba(255,255,255,0.08);border-radius:8px;padding:14px;background:rgba(255,255,255,0.02);">
+          <div style="font-size:12px;font-weight:600;letter-spacing:0.04em;text-transform:uppercase;opacity:0.85;margin-bottom:10px;">
+            Tupi TTS API Playground
+          </div>
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            <input id="ttsTextInput" type="text" class="select" placeholder="ka'a poranga ybyrá" aria-label="Texto em Tupi" style="width:100%;" />
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <select id="ttsVariantSelect" class="select select--compact" aria-label="Tupi Variant">
+                <option value="TUPI_CLASSICO">TUPI_CLASSICO</option>
+                <option value="TUPI_REVITALIZADO">TUPI_REVITALIZADO</option>
+              </select>
+              <select id="ttsSpeakerSelect" class="select select--compact" aria-label="Speaker ID">
+                <option value="spk_f_01">spk_f_01</option>
+                <option value="spk_f_02">spk_f_02</option>
+                <option value="spk_m_01">spk_m_01</option>
+                <option value="spk_m_02">spk_m_02</option>
+              </select>
+              <button class="btn btn--primary" id="btnSpeakTupi" type="button">Sintetizar Voz Tupi</button>
+            </div>
+            <div id="ttsMetaOutput" style="font-family:monospace;font-size:11px;line-height:1.5;opacity:0.85;display:none;">
+              <div>IPA Expected: <strong id="ttsIpaExpected">—</strong></div>
+              <div>Guaraní Bridge: <strong id="ttsGuaraniBridge">—</strong></div>
+              <div>Engine: <strong id="ttsEngineUsed">—</strong> · Checkpoint: <strong id="ttsCheckpointLoaded">—</strong></div>
+            </div>
+            <audio id="ttsAudioPlayer" controls style="width:100%;margin-top:4px;display:none;"></audio>
+            <div id="ttsFeedback" style="font-size:12px;opacity:0.8;"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Continuous Audio Generation Loop (Dataset Builder) -->
+    <section class="panel" id="loopPanel" style="margin-top: 16px;">
+      <div class="panel-header" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
+        <div>
+          <h2 class="panel-title">Loop Contínuo de Geração de Áudios (Treino Neural)</h2>
+          <p class="panel-subtitle" style="margin:4px 0 0;opacity:0.75;font-size:12px;">
+            Gere lotes em sequência no Google Colab com acompanhamento de logs e erros em tempo real
+          </p>
+        </div>
+        <span class="pill" id="loopStatusBadge">
+          <span class="pill-dot"></span>
+          <span>LOOP: IDLE</span>
+        </span>
+      </div>
+
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:12px;">
+        <label for="loopSizeInput" style="font-size:12px;opacity:0.85;">Tamanho do Loop:</label>
+        <input id="loopSizeInput" type="number" min="1" max="500" value="10" class="select select--compact" style="width:76px;" />
+
+        <label for="loopBatchSizeInput" style="font-size:12px;opacity:0.85;">Áudios/Lote:</label>
+        <input id="loopBatchSizeInput" type="number" min="1" max="100" value="8" class="select select--compact" style="width:72px;" />
+
+        <label for="loopEngineSelect" style="font-size:12px;opacity:0.85;">Engine:</label>
+        <select id="loopEngineSelect" class="select select--compact">
+          <option value="auto">auto</option>
+          <option value="mms_grn_direct">mms_grn_direct</option>
+          <option value="mms_grn_seedvc">mms_grn_seedvc</option>
+          <option value="kokoro_ipa">kokoro_ipa</option>
+        </select>
+
+        <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;opacity:0.85;cursor:pointer;">
+          <input id="loopStopOnError" type="checkbox" />
+          Parar no 1º erro
+        </label>
+
+        <button class="btn btn--primary" id="btnStartLoop" type="button">Iniciar Loop</button>
+        <button class="btn" id="btnStopLoop" type="button" disabled>Parar Loop</button>
+      </div>
+
+      <div style="display:flex;gap:18px;flex-wrap:wrap;font-family:monospace;font-size:12px;margin-top:12px;opacity:0.9;">
+        <span>Iteração: <strong id="loopIterCounter">0 / 0</strong></span>
+        <span>Aprovados (DB): <strong id="loopApprovedCounter">0</strong></span>
+        <span>Rejeitados (DB): <strong id="loopRejectedCounter">0</strong></span>
+        <span>Erros no Loop: <strong id="loopErrorCounter">0</strong></span>
+      </div>
+
+      <div id="loopLastErrorBanner" style="display:none;margin-top:10px;padding:8px 10px;border-radius:6px;border:1px solid rgba(239,68,68,0.45);background:rgba(239,68,68,0.12);color:#fca5a5;font-family:monospace;font-size:12px;word-break:break-word;"></div>
+
+      <div id="loopLogConsole" style="margin-top:12px;padding:10px 12px;border-radius:8px;border:1px solid rgba(255,255,255,0.08);background:#0b0f17;font-family:monospace;font-size:11.5px;line-height:1.55;max-height:220px;overflow-y:auto;color:#cbd5e1;">
+        <div style="opacity:0.55;">Aguardando início do loop...</div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    (function () {
+      "use strict";
+
+      const state = {
+        report: null,
+        selectedUtteranceId: null,
+        playingUtteranceId: null,
+        bucketMode: "per",
+        thresholds: {
+          maxPer: 0.30,
+          minUtmos: 3.50,
+          minDnsmos: 3.30,
+          minSim: 0.65,
+        },
+        charts: {
+          funnel: null,
+          scatter: null,
+          variant: null,
+          trajectory: null,
+        },
+        audioCtx: null,
+        analyser: null,
+        mediaSource: null,
+        dataArray: null,
+        rafId: null,
+        searchDebounce: null,
+      };
+
+      const el = {
+        pillMode: document.getElementById("pill-mode"),
+        pillTunnel: document.getElementById("pill-tunnel"),
+        pillBreaker: document.getElementById("pill-breaker"),
+        pillVram: document.getElementById("pill-vram"),
+        engineSelect: document.getElementById("engineSelect"),
+        btnSynthesize: document.getElementById("btnSynthesize"),
+        btnRefresh: document.getElementById("btnRefresh"),
+        btnExportJson: document.getElementById("btnExportJson"),
+        statusMessage: document.getElementById("statusMessage"),
+        statusTimestamp: document.getElementById("statusTimestamp"),
+        kpiTotalVal: document.getElementById("kpi-total-val"),
+        kpiTotalSub: document.getElementById("kpi-total-sub"),
+        kpiApprovalVal: document.getElementById("kpi-approval-val"),
+        kpiApprovalSub: document.getElementById("kpi-approval-sub"),
+        kpiPerSla: document.getElementById("kpi-per-sla"),
+        kpiPerVal: document.getElementById("kpi-per-val"),
+        kpiPerSub: document.getElementById("kpi-per-sub"),
+        kpiMosSla: document.getElementById("kpi-mos-sla"),
+        kpiMosVal: document.getElementById("kpi-mos-val"),
+        kpiMosSub: document.getElementById("kpi-mos-sub"),
+        kpiSimSla: document.getElementById("kpi-sim-sla"),
+        kpiSpeakerVal: document.getElementById("kpi-speaker-val"),
+        kpiSpeakerSub: document.getElementById("kpi-speaker-sub"),
+        kpiFormatSla: document.getElementById("kpi-format-sla"),
+        kpiShardsVal: document.getElementById("kpi-shards-val"),
+        kpiShardsSub: document.getElementById("kpi-shards-sub"),
+        funnelSummary: document.getElementById("funnelSummary"),
+        scatterSubtitle: document.getElementById("scatterSubtitle"),
+        scatterSummary: document.getElementById("scatterSummary"),
+        varClassicoSummary: document.getElementById("varClassicoSummary"),
+        varRevitalizadoSummary: document.getElementById("varRevitalizadoSummary"),
+        distSubtitle: document.getElementById("distSubtitle"),
+        btnBucketPer: document.getElementById("btnBucketPer"),
+        btnBucketUtmos: document.getElementById("btnBucketUtmos"),
+        speakerStrip: document.getElementById("speakerStrip"),
+        waveformCanvas: document.getElementById("waveformCanvas"),
+        opusPlayer: document.getElementById("opusPlayer"),
+        inspId: document.getElementById("insp-id"),
+        inspText: document.getElementById("insp-text"),
+        inspBadges: document.getElementById("insp-badges"),
+        inspIpa: document.getElementById("insp-ipa"),
+        inspRecIpa: document.getElementById("insp-rec-ipa"),
+        inspGlottalVal: document.getElementById("insp-glottal-val"),
+        inspGlottalBar: document.getElementById("insp-glottal-bar"),
+        inspCentralVal: document.getElementById("insp-central-val"),
+        inspCentralBar: document.getElementById("insp-central-bar"),
+        inspPer: document.getElementById("insp-per"),
+        inspUtmos: document.getElementById("insp-utmos"),
+        inspDnsmos: document.getElementById("insp-dnsmos"),
+        inspSim: document.getElementById("insp-sim"),
+        inspFormat: document.getElementById("insp-format"),
+        inspLufs: document.getElementById("insp-lufs"),
+        inspReason: document.getElementById("insp-reason"),
+        searchInput: document.getElementById("searchInput"),
+        variantSelect: document.getElementById("variantSelect"),
+        statusSelect: document.getElementById("statusSelect"),
+        btnClearFilters: document.getElementById("btnClearFilters"),
+        tableCount: document.getElementById("tableCount"),
+        utterancesTbody: document.getElementById("utterancesTbody"),
+      };
+
+      function syncThresholds(report) {
+        const bt = (report && report.hardware_telemetry && report.hardware_telemetry.bunker_thresholds) || {};
+        state.thresholds = {
+          maxPer: Number(bt.max_weighted_per ?? 0.30),
+          minUtmos: Number(bt.min_utmos ?? 3.50),
+          minDnsmos: Number(bt.min_dnsmos ?? 3.30),
+          minSim: Number(bt.min_speaker_sim ?? 0.65),
+        };
+      }
+
+      function fmtNum(val, digits) {
+        if (val === null || val === undefined || Number.isNaN(Number(val))) {
+          return "—";
+        }
+        return Number(val).toFixed(digits);
+      }
+
+      function fmtInt(val) {
+        return Number(val || 0).toLocaleString("en-US");
+      }
+
+      function escapeHtml(text) {
+        return String(text ?? "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;")
+          .replace(/'/g, "&#39;");
+      }
+
+      function setStatus(msg, isError) {
+        el.statusMessage.textContent = msg;
+        el.statusMessage.style.color = isError ? "#fca5a5" : "var(--text-secondary)";
+      }
+
+      function setPill(node, text, toneClass) {
+        node.className = "pill" + (toneClass ? " " + toneClass : "");
+        const spans = node.querySelectorAll("span");
+        if (spans.length >= 2) {
+          spans[1].textContent = text;
+        } else {
+          node.textContent = text;
+        }
+      }
+
+      function renderTelemetry(report) {
+        syncThresholds(report);
+        const hw = report.hardware_telemetry || {};
+        const kpis = report.summary_kpis || {};
+        const mode = hw.execution_mode || "REMOTE_GPU";
+        const engineDefault = hw.synthesis_engine || "auto";
+        setPill(
+          el.pillMode,
+          `MODE: ${mode} · ${engineDefault}`,
+          mode === "REMOTE_GPU" || mode === "NEURAL_LOCAL" || mode === "REAL" ? "pill--ok" : "pill--cyan"
+        );
+
+        const online = Boolean(hw.tunnel_online);
+        const device = hw.device || "Tesla T4";
+        const tunnelLabel = hw.colab_bridge_url && String(hw.colab_bridge_url).includes("trycloudflare.com")
+          ? "Cloudflare Tunnel"
+          : (hw.colab_bridge_url || hw.remote_url || "Cloudflare Tunnel");
+        setPill(
+          el.pillTunnel,
+          `Google Colab GPU · ${device} · 15.36 GB VRAM · ${tunnelLabel} (${online ? "ONLINE" : "OFFLINE"})`,
+          online ? "pill--ok" : "pill--warn"
+        );
+
+        const cbState = String(kpis.circuit_breaker_state || "CLOSED").toUpperCase();
+        const failPct = Number(kpis.bunker_failure_rate_pct || 0).toFixed(1);
+        setPill(
+          el.pillBreaker,
+          `CB: ${cbState} (${failPct}% FAIL)`,
+          cbState === "OPEN" ? "pill--danger" : "pill--ok"
+        );
+
+        const total = Math.round(Number(hw.vram_total_mb ?? 15360));
+        const floor = Math.round(Number(hw.vram_safety_floor_mb ?? 1200));
+        const budget = Math.round(Number(hw.vram_budget_mb ?? Math.max(0, total - floor)));
+        const used = Math.round(Number(hw.vram_used_mb ?? 0));
+        setPill(
+          el.pillVram,
+          `VRAM: ${fmtInt(used)} / ${fmtInt(total)} MiB (BUDGET ${fmtInt(budget)} · FLOOR ${fmtInt(floor)})`,
+          ""
+        );
+
+        renderStage3Status(hw.trainer_status, kpis);
+      }
+
+      function renderKpis(report) {
+        const k = report.summary_kpis || {};
+        const th = state.thresholds;
+        const total = Number(k.total_utterances || 0);
+        const approved = Number(k.approved_count || 0);
+        const bunkerRej = Number(k.bunker_rejected_count || 0);
+        const geminiRej = Number(k.gemini_rejected_count || 0);
+        const pending = Number(k.pending_count || 0);
+
+        el.kpiTotalVal.textContent = fmtInt(total);
+        el.kpiTotalSub.textContent = `${approved} approved · ${bunkerRej} bunker · ${pending} pending` + (geminiRej ? ` · ${geminiRej} gemini` : "");
+
+        const approvalRate = Number(k.approval_rate_pct || 0);
+        el.kpiApprovalVal.textContent = `${approvalRate.toFixed(1)}%`;
+        el.kpiApprovalVal.className = "kpi-value " + (approvalRate >= 80 ? "kpi-value--emerald" : "kpi-value--amber");
+        el.kpiApprovalSub.textContent = `${approved} / ${total} total · ${bunkerRej} bunker fail`;
+
+        const meanPer = Number(k.mean_per || 0);
+        const maxPer = Number(k.max_per || 0);
+        const rawCtc = Number(k.mean_raw_ctc_per || 0);
+        el.kpiPerSla.textContent = `SLA <= ${th.maxPer.toFixed(2)}`;
+        el.kpiPerVal.textContent = meanPer.toFixed(3);
+        el.kpiPerVal.className = "kpi-value " + (meanPer <= th.maxPer || total === 0 ? "kpi-value--cyan" : "kpi-value--red");
+        el.kpiPerSub.textContent = `max ${maxPer.toFixed(3)} · raw CTC ${rawCtc.toFixed(3)}`;
+
+        const meanUtmos = Number(k.mean_utmos || 0);
+        const meanDnsmos = Number(k.mean_dnsmos || 0);
+        el.kpiMosSla.textContent = `SLA >= ${th.minUtmos.toFixed(2)} / ${th.minDnsmos.toFixed(2)}`;
+        el.kpiMosVal.textContent = `${meanUtmos.toFixed(2)} / ${meanDnsmos.toFixed(2)}`;
+        el.kpiMosVal.className = "kpi-value " + ((meanUtmos >= th.minUtmos && meanDnsmos >= th.minDnsmos) || total === 0 ? "kpi-value--emerald" : "kpi-value--amber");
+        el.kpiMosSub.textContent = `min ${Number(k.min_utmos || 0).toFixed(2)} / ${Number(k.min_dnsmos || 0).toFixed(2)}`;
+
+        const meanSim = Number(k.mean_speaker_sim || 0);
+        const meanGlottal = k.mean_glottal_stop_score ? Number(k.mean_glottal_stop_score).toFixed(2) : "—";
+        const meanCentral = k.mean_central_vowel_f2_score ? Number(k.mean_central_vowel_f2_score).toFixed(2) : "—";
+        el.kpiSimSla.textContent = `SLA >= ${th.minSim.toFixed(2)}`;
+        el.kpiSpeakerVal.textContent = meanSim.toFixed(3);
+        el.kpiSpeakerVal.className = "kpi-value " + (meanSim >= th.minSim || total === 0 ? "kpi-value--emerald" : "kpi-value--amber");
+        el.kpiSpeakerSub.textContent = `min ${Number(k.min_speaker_sim || 0).toFixed(3)} · /ʔ/ ${meanGlottal} · /ɨ/ ${meanCentral}`;
+
+        const shards = Number(k.total_shards || 0);
+        const audioBytes = Number(k.total_audio_bytes ?? k.total_opus_bytes ?? 0);
+        const kb = audioBytes / 1024.0;
+        const secs = Number(k.estimated_audio_seconds || 0);
+        const srKhz = Math.round(Number(k.sample_rate || 24000) / 1000);
+        const fmtUpper = String(k.audio_format || "flac").toUpperCase();
+        const lufsStr = k.mean_lufs ? `${Number(k.mean_lufs).toFixed(1)} LUFS` : "— LUFS";
+        el.kpiFormatSla.textContent = `${srKhz} kHz ${fmtUpper} Lossless`;
+        el.kpiShardsVal.textContent = fmtInt(shards);
+        el.kpiShardsSub.textContent = `${kb.toFixed(1)} kB · ${secs.toFixed(1)}s real · ${lufsStr}`;
+      }
+
+      /* ---------- Canvas 2D Fallback Utilities (for offline / no-CDN resilience) ---------- */
+      function prepareHiDpiCanvas(canvas) {
+        const rect = canvas.getBoundingClientRect();
+        const width = Math.max(300, Math.floor(rect.width || canvas.clientWidth || 480));
+        const height = Math.max(120, Math.floor(rect.height || canvas.clientHeight || 220));
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = width * dpr;
+        canvas.height = height * dpr;
+        const ctx = canvas.getContext("2d");
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, width, height);
+        return { ctx, width, height };
+      }
+
+      function drawFallbackBar(canvas, labels, values, colors, horizontal) {
+        const { ctx, width, height } = prepareHiDpiCanvas(canvas);
+        const pad = { top: 14, right: 20, bottom: 32, left: horizontal ? 150 : 40 };
+        const plotW = Math.max(40, width - pad.left - pad.right);
+        const plotH = Math.max(40, height - pad.top - pad.bottom);
+        const maxVal = Math.max(1, ...values);
+
+        ctx.font = '10px "JetBrains Mono", monospace';
+        ctx.strokeStyle = "#232736";
+        ctx.fillStyle = "#9ca3af";
+
+        if (horizontal) {
+          const step = plotH / Math.max(1, labels.length);
+          const barH = Math.max(8, step * 0.58);
+          labels.forEach((lbl, idx) => {
+            const y = pad.top + idx * step + (step - barH) / 2;
+            const w = (values[idx] / maxVal) * plotW;
+            ctx.fillStyle = "#9ca3af";
+            ctx.textAlign = "right";
+            ctx.textBaseline = "middle";
+            ctx.fillText(lbl, pad.left - 8, y + barH / 2);
+
+            ctx.fillStyle = colors[idx] || "#06b6d4";
+            ctx.fillRect(pad.left, y, Math.max(2, w), barH);
+
+            ctx.fillStyle = "#f3f4f6";
+            ctx.textAlign = "left";
+            ctx.fillText(String(values[idx]), pad.left + w + 6, y + barH / 2);
+          });
+        } else {
+          const step = plotW / Math.max(1, labels.length);
+          const barW = Math.max(12, step * 0.55);
+          labels.forEach((lbl, idx) => {
+            const x = pad.left + idx * step + (step - barW) / 2;
+            const h = (values[idx] / maxVal) * plotH;
+            const y = pad.top + plotH - h;
+            ctx.fillStyle = colors[idx] || "#06b6d4";
+            ctx.fillRect(x, y, barW, Math.max(2, h));
+
+            ctx.fillStyle = "#f3f4f6";
+            ctx.textAlign = "center";
+            ctx.fillText(String(values[idx]), x + barW / 2, Math.max(10, y - 5));
+
+            ctx.fillStyle = "#9ca3af";
+            ctx.fillText(lbl, x + barW / 2, pad.top + plotH + 16);
+          });
+        }
+      }
+
+      function drawFallbackScatter(canvas, points) {
+        const th = state.thresholds;
+        const { ctx, width, height } = prepareHiDpiCanvas(canvas);
+        const pad = { top: 18, right: 20, bottom: 32, left: 44 };
+        const plotW = Math.max(40, width - pad.left - pad.right);
+        const plotH = Math.max(40, height - pad.top - pad.bottom);
+
+        const maxPer = Math.max(th.maxPer * 1.5, ...points.map((p) => Number(p.per || 0) * 1.15));
+        const minUtmos = 2.5;
+        const maxUtmos = 5.0;
+
+        const mapX = (per) => pad.left + (Math.min(maxPer, Math.max(0, per)) / maxPer) * plotW;
+        const mapY = (utmos) =>
+          pad.top + plotH - ((Math.min(maxUtmos, Math.max(minUtmos, utmos)) - minUtmos) / (maxUtmos - minUtmos)) * plotH;
+
+        ctx.strokeStyle = "#232736";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(pad.left, pad.top, plotW, plotH);
+
+        const slaX = mapX(th.maxPer);
+        const slaY = mapY(th.minUtmos);
+        ctx.fillStyle = "rgba(16, 185, 129, 0.06)";
+        ctx.fillRect(pad.left, pad.top, Math.max(0, slaX - pad.left), Math.max(0, slaY - pad.top));
+
+        ctx.save();
+        ctx.setLineDash([4, 4]);
+        ctx.strokeStyle = "rgba(16, 185, 129, 0.65)";
+        ctx.beginPath();
+        ctx.moveTo(slaX, pad.top);
+        ctx.lineTo(slaX, pad.top + plotH);
+        ctx.moveTo(pad.left, slaY);
+        ctx.lineTo(pad.left + plotW, slaY);
+        ctx.stroke();
+        ctx.restore();
+
+        ctx.font = '10px "JetBrains Mono", monospace';
+        ctx.fillStyle = "#6b7280";
+        ctx.fillText(`PER=${th.maxPer.toFixed(2)}`, slaX + 4, pad.top + 12);
+        ctx.fillText(`UTMOS=${th.minUtmos.toFixed(2)}`, pad.left + 6, slaY - 5);
+
+        points.forEach((p) => {
+          const x = mapX(Number(p.per || 0));
+          const y = mapY(Number(p.utmos || 0));
+          const rejected = p.status !== "APPROVED_PACKAGED";
+          ctx.fillStyle = rejected
+            ? "#ef4444"
+            : p.variant === "TUPI_CLASSICO"
+              ? "#06b6d4"
+              : "#8b5cf6";
+          ctx.beginPath();
+          ctx.arc(x, y, rejected ? 5 : 4, 0, Math.PI * 2);
+          ctx.fill();
+        });
+      }
+
+      function drawFallbackVariantCompare(canvas, classico, revitalizado) {
+        const labels = ["UTMOS (0-5)", "DNSMOS (0-5)", "Sim (x5)", "Pass (0-5)"];
+        const cVals = [
+          Number(classico.mean_utmos || 0),
+          Number(classico.mean_dnsmos || 0),
+          Number(classico.mean_speaker_sim || 0) * 5,
+          Number(classico.approval_rate_pct || 0) / 20,
+        ];
+        const rVals = [
+          Number(revitalizado.mean_utmos || 0),
+          Number(revitalizado.mean_dnsmos || 0),
+          Number(revitalizado.mean_speaker_sim || 0) * 5,
+          Number(revitalizado.approval_rate_pct || 0) / 20,
+        ];
+        const { ctx, width, height } = prepareHiDpiCanvas(canvas);
+        const pad = { top: 20, right: 16, bottom: 32, left: 36 };
+        const plotW = Math.max(40, width - pad.left - pad.right);
+        const plotH = Math.max(40, height - pad.top - pad.bottom);
+        const step = plotW / labels.length;
+        const barW = Math.max(10, step * 0.28);
+
+        ctx.font = '10px "JetBrains Mono", monospace';
+        labels.forEach((lbl, i) => {
+          const cx = pad.left + i * step + step / 2;
+          const h1 = (Math.min(5, cVals[i]) / 5) * plotH;
+          const h2 = (Math.min(5, rVals[i]) / 5) * plotH;
+          ctx.fillStyle = "#06b6d4";
+          ctx.fillRect(cx - barW - 2, pad.top + plotH - h1, barW, Math.max(2, h1));
+          ctx.fillStyle = "#8b5cf6";
+          ctx.fillRect(cx + 2, pad.top + plotH - h2, barW, Math.max(2, h2));
+          ctx.fillStyle = "#9ca3af";
+          ctx.textAlign = "center";
+          ctx.fillText(lbl, cx, pad.top + plotH + 16);
+        });
+      }
+
+      /* ---------- Chart.js v4 Renderers ---------- */
+      function destroyChart(key) {
+        if (state.charts[key]) {
+          state.charts[key].destroy();
+          state.charts[key] = null;
+        }
+      }
+
+      const slaQuadrantPlugin = {
+        id: "slaQuadrantLines",
+        beforeDatasetsDraw(chart) {
+          const { ctx, chartArea, scales } = chart;
+          if (!chartArea || !scales.x || !scales.y) return;
+          const th = state.thresholds;
+          const xSla = scales.x.getPixelForValue(th.maxPer);
+          const ySla = scales.y.getPixelForValue(th.minUtmos);
+          ctx.save();
+          if (xSla >= chartArea.left && ySla <= chartArea.bottom) {
+            const boxRight = Math.min(chartArea.right, xSla);
+            const boxBottom = Math.min(chartArea.bottom, ySla);
+            if (boxRight > chartArea.left && boxBottom > chartArea.top) {
+              ctx.fillStyle = "rgba(16, 185, 129, 0.06)";
+              ctx.fillRect(chartArea.left, chartArea.top, boxRight - chartArea.left, boxBottom - chartArea.top);
+            }
+          }
+          ctx.setLineDash([5, 5]);
+          ctx.strokeStyle = "rgba(16, 185, 129, 0.65)";
+          ctx.lineWidth = 1.2;
+          if (xSla >= chartArea.left && xSla <= chartArea.right) {
+            ctx.beginPath();
+            ctx.moveTo(xSla, chartArea.top);
+            ctx.lineTo(xSla, chartArea.bottom);
+            ctx.stroke();
+          }
+          if (ySla >= chartArea.top && ySla <= chartArea.bottom) {
+            ctx.beginPath();
+            ctx.moveTo(chartArea.left, ySla);
+            ctx.lineTo(chartArea.right, ySla);
+            ctx.stroke();
+          }
+          ctx.restore();
+        },
+      };
+
+      function renderCharts(report) {
+        const th = state.thresholds;
+        if (el.scatterSubtitle) {
+          el.scatterSubtitle.textContent = `SLA Pass Quadrant: PER <= ${th.maxPer.toFixed(2)} & UTMOS >= ${th.minUtmos.toFixed(2)}`;
+        }
+        const hasChartJs = typeof window.Chart !== "undefined";
+        const gates = report.gate_breakdown || {};
+        const gateKeys = [
+          "APPROVED_ALL_5_GATES",
+          "GEMINI_REJECTED",
+          "GATE_1_DSP",
+          "GATE_2_PER",
+          "GATE_3_MOS",
+          "GATE_4_SPEAKER",
+          "GATE_5_VAD_EDGES",
+        ];
+        const gateValues = gateKeys.map((k) => Number(gates[k] || 0));
+        const gateColors = [
+          "#10b981",
+          "#f59e0b",
+          "#ef4444",
+          "#ef4444",
+          "#ef4444",
+          "#ef4444",
+          "#ef4444",
+        ];
+        const totalGateCount = gateValues.reduce((a, b) => a + b, 0);
+        el.funnelSummary.textContent = `${totalGateCount} resolved`;
+
+        const funnelCanvas = document.getElementById("gateFunnelChart");
+        if (!hasChartJs) {
+          drawFallbackBar(funnelCanvas, gateKeys, gateValues, gateColors, true);
+        } else {
+          destroyChart("funnel");
+          state.charts.funnel = new window.Chart(funnelCanvas, {
+            type: "bar",
+            data: {
+              labels: gateKeys,
+              datasets: [{
+                label: "Utterances",
+                data: gateValues,
+                backgroundColor: gateColors,
+                borderRadius: 4,
+                barThickness: 16,
+              }],
+            },
+            options: {
+              indexAxis: "y",
+              responsive: true,
+              maintainAspectRatio: false,
+              plugins: {
+                legend: { display: false },
+                tooltip: { backgroundColor: "#10121a", borderColor: "#31374d", borderWidth: 1 },
+              },
+              scales: {
+                x: {
+                  beginAtZero: true,
+                  ticks: { color: "#9ca3af", precision: 0, font: { family: "monospace", size: 11 } },
+                  grid: { color: "rgba(35, 39, 54, 0.7)" },
+                },
+                y: {
+                  ticks: { color: "#e5e7eb", font: { family: "monospace", size: 10 } },
+                  grid: { display: false },
+                },
+              },
+            },
+          });
+        }
+
+        // 2. Scatter Chart: UTMOS vs Weighted PER
+        const qd = report.quality_distributions || {};
+        const scatterPoints = qd.scatter_points || [];
+        el.scatterSummary.textContent = `${scatterPoints.length} points`;
+
+        const classicoPts = [];
+        const revitalizadoPts = [];
+        const rejectedPts = [];
+        scatterPoints.forEach((pt) => {
+          const item = {
+            x: Number(pt.per || 0),
+            y: Number(pt.utmos || 0),
+            raw: pt,
+          };
+          if (pt.status !== "APPROVED_PACKAGED") {
+            rejectedPts.push(item);
+          } else if (pt.variant === "TUPI_CLASSICO") {
+            classicoPts.push(item);
+          } else {
+            revitalizadoPts.push(item);
+          }
+        });
+
+        const scatterCanvas = document.getElementById("mosScatterChart");
+        if (!hasChartJs) {
+          drawFallbackScatter(scatterCanvas, scatterPoints);
+        } else {
+          destroyChart("scatter");
+          const maxObservedPer = Math.max(0.06, ...scatterPoints.map((p) => Number(p.per || 0) * 1.15));
+          state.charts.scatter = new window.Chart(scatterCanvas, {
+            type: "scatter",
+            plugins: [slaQuadrantPlugin],
+            data: {
+              datasets: [
+                {
+                  label: "TUPI_CLASSICO (Pass)",
+                  data: classicoPts,
+                  backgroundColor: "#06b6d4",
+                  pointRadius: 5,
+                  pointHoverRadius: 7,
+                },
+                {
+                  label: "TUPI_REVITALIZADO (Pass)",
+                  data: revitalizadoPts,
+                  backgroundColor: "#8b5cf6",
+                  pointRadius: 5,
+                  pointHoverRadius: 7,
+                },
+                {
+                  label: "Rejected (Bunker / Gemini)",
+                  data: rejectedPts,
+                  backgroundColor: "#ef4444",
+                  pointStyle: "rectRot",
+                  pointRadius: 6,
+                  pointHoverRadius: 8,
+                },
+              ],
+            },
+            options: {
+              responsive: true,
+              maintainAspectRatio: false,
+              onClick(_evt, elements) {
+                if (!elements.length) return;
+                const elem = elements[0];
+                const ds = state.charts.scatter.data.datasets[elem.datasetIndex];
+                const pt = ds.data[elem.index]?.raw;
+                if (pt) {
+                  selectUtterance(pt);
+                }
+              },
+              plugins: {
+                legend: {
+                  labels: { color: "#9ca3af", boxWidth: 10, font: { size: 11 } },
+                },
+                tooltip: {
+                  backgroundColor: "#10121a",
+                  borderColor: "#31374d",
+                  borderWidth: 1,
+                  callbacks: {
+                    label(ctx) {
+                      const raw = ctx.raw?.raw || {};
+                      return `${raw.id || "item"} · ${raw.raw_text || ""} · PER=${fmtNum(raw.per, 3)} UTMOS=${fmtNum(raw.utmos, 2)} (${raw.failed_gate || raw.status || ""})`;
+                    },
+                  },
+                },
+              },
+              scales: {
+                x: {
+                  title: { display: true, text: `Weighted PER (SLA <= ${th.maxPer.toFixed(2)})`, color: "#9ca3af", font: { size: 11 } },
+                  min: 0,
+                  suggestedMax: Math.max(th.maxPer * 1.4, maxObservedPer),
+                  ticks: { color: "#9ca3af", font: { family: "monospace", size: 10 } },
+                  grid: { color: "rgba(35, 39, 54, 0.7)" },
+                },
+                y: {
+                  title: { display: true, text: `UTMOS (SLA >= ${th.minUtmos.toFixed(2)})`, color: "#9ca3af", font: { size: 11 } },
+                  suggestedMin: 2.5,
+                  suggestedMax: 5.0,
+                  ticks: { color: "#9ca3af", font: { family: "monospace", size: 10 } },
+                  grid: { color: "rgba(35, 39, 54, 0.7)" },
+                },
+              },
+            },
+          });
+        }
+
+        // 3. Variant Comparison Chart
+        const vb = report.variant_breakdown || {};
+        const classico = vb.TUPI_CLASSICO || {};
+        const revitalizado = vb.TUPI_REVITALIZADO || {};
+        el.varClassicoSummary.textContent =
+          `${classico.total || 0} items · ${Number(classico.approval_rate_pct || 0).toFixed(1)}% pass`;
+        el.varRevitalizadoSummary.textContent =
+          `${revitalizado.total || 0} items · ${Number(revitalizado.approval_rate_pct || 0).toFixed(1)}% pass`;
+
+        const variantCanvas = document.getElementById("variantChart");
+        if (!hasChartJs) {
+          drawFallbackVariantCompare(variantCanvas, classico, revitalizado);
+        } else {
+          destroyChart("variant");
+          state.charts.variant = new window.Chart(variantCanvas, {
+            type: "bar",
+            data: {
+              labels: ["UTMOS", "DNSMOS", "Speaker Sim (%)", "Approval (%)"],
+              datasets: [
+                {
+                  label: "TUPI_CLASSICO (MOS)",
+                  data: [Number(classico.mean_utmos || 0), Number(classico.mean_dnsmos || 0), null, null],
+                  backgroundColor: "#06b6d4",
+                  borderRadius: 4,
+                  yAxisID: "yMos",
+                },
+                {
+                  label: "TUPI_REVITALIZADO (MOS)",
+                  data: [Number(revitalizado.mean_utmos || 0), Number(revitalizado.mean_dnsmos || 0), null, null],
+                  backgroundColor: "#8b5cf6",
+                  borderRadius: 4,
+                  yAxisID: "yMos",
+                },
+                {
+                  label: "TUPI_CLASSICO (%)",
+                  data: [null, null, Number(classico.mean_speaker_sim || 0) * 100, Number(classico.approval_rate_pct || 0)],
+                  backgroundColor: "rgba(6, 182, 212, 0.72)",
+                  borderColor: "#06b6d4",
+                  borderWidth: 1,
+                  borderRadius: 4,
+                  yAxisID: "yPct",
+                },
+                {
+                  label: "TUPI_REVITALIZADO (%)",
+                  data: [null, null, Number(revitalizado.mean_speaker_sim || 0) * 100, Number(revitalizado.approval_rate_pct || 0)],
+                  backgroundColor: "rgba(139, 92, 246, 0.72)",
+                  borderColor: "#8b5cf6",
+                  borderWidth: 1,
+                  borderRadius: 4,
+                  yAxisID: "yPct",
+                },
+              ],
+            },
+            options: {
+              responsive: true,
+              maintainAspectRatio: false,
+              plugins: {
+                legend: {
+                  labels: {
+                    color: "#9ca3af",
+                    boxWidth: 10,
+                    font: { size: 10 },
+                    filter(item) { return item.datasetIndex < 2; },
+                  },
+                },
+                tooltip: {
+                  backgroundColor: "#10121a",
+                  borderColor: "#31374d",
+                  borderWidth: 1,
+                  callbacks: {
+                    label(ctx) {
+                      const val = Number(ctx.parsed.y || 0);
+                      if (ctx.dataIndex <= 1) return `${ctx.dataset.label}: ${val.toFixed(2)}`;
+                      if (ctx.dataIndex === 2) return `${ctx.dataset.label}: ${(val / 100).toFixed(3)} sim`;
+                      return `${ctx.dataset.label}: ${val.toFixed(1)}%`;
+                    },
+                  },
+                },
+              },
+              scales: {
+                x: {
+                  ticks: { color: "#e5e7eb", font: { size: 11 } },
+                  grid: { display: false },
+                },
+                yMos: {
+                  type: "linear",
+                  position: "left",
+                  min: 0,
+                  max: 5,
+                  title: { display: true, text: "MOS (0-5)", color: "#9ca3af", font: { size: 10 } },
+                  ticks: { color: "#9ca3af", font: { family: "monospace", size: 10 } },
+                  grid: { color: "rgba(35, 39, 54, 0.7)" },
+                },
+                yPct: {
+                  type: "linear",
+                  position: "right",
+                  min: 0,
+                  max: 100,
+                  title: { display: true, text: "Ratio (%)", color: "#9ca3af", font: { size: 10 } },
+                  ticks: { color: "#9ca3af", font: { family: "monospace", size: 10 } },
+                  grid: { drawOnChartArea: false },
+                },
+              },
+            },
+          });
+        }
+
+        // 4. Trajectory / Bucket Distribution Chart
+        renderBucketChart(report);
+      }
+
+      function renderBucketChart(report) {
+        if (!report) return;
+        const th = state.thresholds;
+        const hasChartJs = typeof window.Chart !== "undefined";
+        const qd = report.quality_distributions || {};
+        const isPer = state.bucketMode === "per";
+        const buckets = isPer ? (qd.per_buckets || {}) : (qd.utmos_buckets || {});
+        const defaultLabels = isPer
+          ? ["0.00-0.05", "0.05-0.15", "0.15-0.30", "0.30-0.50", ">0.50"]
+          : ["<3.0", "3.0-3.5", "3.5-4.0", "4.0-4.4", ">=4.4"];
+        const bucketKeys = Object.keys(buckets);
+        const labels = bucketKeys.length ? bucketKeys : defaultLabels;
+        const values = labels.map((l) => Number(buckets[l] || 0));
+        const colors = isPer
+          ? ["#10b981", "#06b6d4", "#38bdf8", "#f59e0b", "#ef4444"]
+          : ["#ef4444", "#f59e0b", "#06b6d4", "#10b981", "#10b981"];
+
+        el.distSubtitle.textContent = isPer
+          ? `Weighted Phoneme Error Rate buckets (SLA <= ${th.maxPer.toFixed(2)})`
+          : `UTMOS Neural Quality Score buckets (SLA >= ${th.minUtmos.toFixed(2)})`;
+
+        const trajCanvas = document.getElementById("trajectoryChart");
+        if (!hasChartJs) {
+          drawFallbackBar(trajCanvas, labels, values, colors, false);
+        } else {
+          destroyChart("trajectory");
+          state.charts.trajectory = new window.Chart(trajCanvas, {
+            type: "bar",
+            data: {
+              labels,
+              datasets: [{
+                label: isPer ? "PER Utterance Count" : "UTMOS Utterance Count",
+                data: values,
+                backgroundColor: colors,
+                borderRadius: 4,
+              }],
+            },
+            options: {
+              responsive: true,
+              maintainAspectRatio: false,
+              plugins: {
+                legend: { display: false },
+                tooltip: { backgroundColor: "#10121a", borderColor: "#31374d", borderWidth: 1 },
+              },
+              scales: {
+                x: {
+                  ticks: { color: "#e5e7eb", font: { family: "monospace", size: 11 } },
+                  grid: { display: false },
+                },
+                y: {
+                  beginAtZero: true,
+                  ticks: { color: "#9ca3af", precision: 0, font: { family: "monospace", size: 10 } },
+                  grid: { color: "rgba(35, 39, 54, 0.7)" },
+                },
+              },
+            },
+          });
+        }
+      }
+
+      /* ---------- IPA Diff, Tupi Physical Indicators & Auditable Table ---------- */
+      function tokenizeBroadIpa(ipa) {
+        const cleaned = String(ipa || "")
+          .normalize("NFC")
+          .replace(/[/[\]ˈˌ.\s-]+/g, "");
+        const chars = Array.from(cleaned);
+        const tokens = [];
+        for (let i = 0; i < chars.length; i++) {
+          const ch = chars[i];
+          if (/[\u0300-\u036f\u02b0-\u02ff]/.test(ch) && tokens.length > 0) {
+            tokens[tokens.length - 1] += ch;
+          } else if ((ch === "\u0361" || ch === "\u035c") && tokens.length > 0 && i + 1 < chars.length) {
+            tokens[tokens.length - 1] += ch + chars[++i];
+          } else if ((ch === "ᵐ" || ch === "ⁿ" || ch === "ᵑ") && i + 1 < chars.length) {
+            tokens.push(ch + chars[++i]);
+          } else {
+            tokens.push(ch);
+          }
+        }
+        return tokens;
+      }
+
+      function renderIpaDiffPair(expectedIpa, recognizedIpa) {
+        const expText = String(expectedIpa || "").trim();
+        const recText = String(recognizedIpa || "").trim();
+        if (!recText) {
+          return {
+            expectedHtml: expText ? escapeHtml(expText) : "—",
+            recognizedHtml: '<span class="metric-muted">—</span>',
+          };
+        }
+        const a = tokenizeBroadIpa(expText);
+        const b = tokenizeBroadIpa(recText);
+        const m = a.length;
+        const n = b.length;
+        const dp = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
+        for (let i = m - 1; i >= 0; i--) {
+          for (let j = n - 1; j >= 0; j--) {
+            dp[i][j] = a[i] === b[j] ? 1 + dp[i + 1][j + 1] : Math.max(dp[i + 1][j], dp[i][j + 1]);
+          }
+        }
+        const expOut = [];
+        const recOut = [];
+        let i = 0;
+        let j = 0;
+        while (i < m && j < n) {
+          if (a[i] === b[j]) {
+            expOut.push(`<span class="ipa-tok ipa-tok--match">${escapeHtml(a[i])}</span>`);
+            recOut.push(`<span class="ipa-tok ipa-tok--match">${escapeHtml(b[j])}</span>`);
+            i++;
+            j++;
+          } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+            expOut.push(`<span class="ipa-tok ipa-tok--diff">${escapeHtml(a[i])}</span>`);
+            i++;
+          } else {
+            recOut.push(`<span class="ipa-tok ipa-tok--warn">${escapeHtml(b[j])}</span>`);
+            j++;
+          }
+        }
+        while (i < m) expOut.push(`<span class="ipa-tok ipa-tok--diff">${escapeHtml(a[i++])}</span>`);
+        while (j < n) recOut.push(`<span class="ipa-tok ipa-tok--warn">${escapeHtml(b[j++])}</span>`);
+        return {
+          expectedHtml: expOut.join("") || escapeHtml(expText || "—"),
+          recognizedHtml: recOut.join("") || escapeHtml(recText || "—"),
+        };
+      }
+
+      function scoreToneClass(score) {
+        if (score === null || score === undefined || Number.isNaN(Number(score))) return "phys-fill--na";
+        const val = Number(score);
+        if (val >= 0.65) return "phys-fill--ok";
+        if (val >= 0.40) return "phys-fill--warn";
+        return "phys-fill--bad";
+      }
+
+      function renderMiniPhysicalHtml(row) {
+        const gl = row.glottal_stop_score;
+        const cv = row.central_vowel_f2_score;
+        const glPct = gl == null ? 0 : Math.max(4, Math.min(100, Math.round(Number(gl) * 100)));
+        const cvPct = cv == null ? 0 : Math.max(4, Math.min(100, Math.round(Number(cv) * 100)));
+        return `<div class="phys-mini">
+          <div class="phys-mini-row">
+            <span style="width:18px;">/ʔ/</span>
+            <div class="phys-mini-track"><div class="phys-fill ${scoreToneClass(gl)}" style="width:${glPct}%"></div></div>
+            <span style="width:30px;text-align:right;">${fmtNum(gl, 2)}</span>
+          </div>
+          <div class="phys-mini-row">
+            <span style="width:18px;">/ɨ/</span>
+            <div class="phys-mini-track"><div class="phys-fill ${scoreToneClass(cv)}" style="width:${cvPct}%"></div></div>
+            <span style="width:30px;text-align:right;">${fmtNum(cv, 2)}</span>
+          </div>
+        </div>`;
+      }
+
+      function engineFormatBadgeHtml(row) {
+        const eng = row.engine_used ? escapeHtml(row.engine_used) : "—";
+        const sr = row.sample_rate ? `${Math.round(Number(row.sample_rate) / 1000)}k` : "24k";
+        const fmt = row.audio_format ? escapeHtml(String(row.audio_format).toUpperCase()) : "FLAC";
+        const lufs = row.lufs != null ? `${Number(row.lufs).toFixed(1)} LUFS` : "";
+        return `<div style="display:flex;flex-direction:column;gap:3px;">
+          <span class="badge badge--engine">${eng}</span>
+          <span style="font-size:10px;color:var(--text-secondary);" class="mono">${sr} ${fmt}${lufs ? " · " + lufs : ""}</span>
+        </div>`;
+      }
+
+      function renderSpeakerStrip(report) {
+        const speakers = report.speaker_breakdown || [];
+        if (!speakers.length) {
+          el.speakerStrip.innerHTML = '<span class="panel-subtitle">No speaker telemetry yet</span>';
+          return;
+        }
+        el.speakerStrip.innerHTML = speakers
+          .map((sp) => {
+            return `<span class="speaker-chip">
+              <strong>${escapeHtml(sp.speaker_id)}</strong>
+              <span>${Number(sp.approved || 0)}/${Number(sp.total || 0)} pass</span>
+              <span>Sim ${fmtNum(sp.mean_speaker_sim, 3)}</span>
+            </span>`;
+          })
+          .join("");
+      }
+
+      function statusBadgeHtml(row) {
+        if (row.status === "APPROVED_PACKAGED") {
+          return '<span class="badge badge--approved">APPROVED_ALL_5_GATES</span>';
+        }
+        if (row.status === "GEMINI_REJECTED") {
+          return '<span class="badge badge--gemini">GEMINI_REJECTED</span>';
+        }
+        if (row.status === "BUNKER_REJECTED") {
+          const gate = row.failed_gate ? escapeHtml(row.failed_gate) : "BUNKER_REJECTED";
+          return `<span class="badge badge--bunker">${gate}</span>`;
+        }
+        return `<span class="badge badge--pending">${escapeHtml(row.status || "PENDING")}</span>`;
+      }
+
+      function variantBadgeHtml(variant) {
+        if (variant === "TUPI_CLASSICO") {
+          return '<span class="badge badge--classico">TUPI_CLASSICO</span>';
+        }
+        return '<span class="badge badge--revitalizado">TUPI_REVITALIZADO</span>';
+      }
+
+      function renderTable(report) {
+        const rows = report.utterances || [];
+        const th = state.thresholds;
+        el.tableCount.textContent = `${rows.length} rows`;
+
+        if (!rows.length) {
+          el.utterancesTbody.innerHTML =
+            '<tr><td colspan="13" class="empty-row">No utterances matching current filters. Click "Synthesize Batch (+8)" to run a batch.</td></tr>';
+          return;
+        }
+
+        el.utterancesTbody.innerHTML = rows
+          .map((row) => {
+            const isSelected = state.selectedUtteranceId === row.id;
+            const isPlaying = state.playingUtteranceId === row.id && !el.opusPlayer.paused;
+            const perCls = row.per == null ? "metric-muted" : row.per <= th.maxPer ? "metric-pass" : "metric-fail";
+            const utmosCls = row.utmos == null ? "metric-muted" : row.utmos >= th.minUtmos ? "metric-pass" : "metric-fail";
+            const dnsmosCls = row.dnsmos == null ? "metric-muted" : row.dnsmos >= th.minDnsmos ? "metric-pass" : "metric-fail";
+            const simCls = row.speaker_sim == null ? "metric-muted" : row.speaker_sim >= th.minSim ? "metric-pass" : "metric-fail";
+
+            const hasAudio = Boolean(row.has_audio ?? row.has_opus);
+            const fmtLabel = String(row.audio_format || "flac").toUpperCase();
+            const audioCell = hasAudio
+              ? `<button type="button" class="btn-play ${isPlaying ? "playing" : ""}" data-play-id="${escapeHtml(row.id)}">${isPlaying ? "❚❚ Playing" : `▶ Play ${fmtLabel}`}</button>`
+              : '<span class="metric-muted mono">PURGED</span>';
+
+            const expIpa = row.expected_ipa || row.ipa_phonemes || "";
+            const recIpa = row.recognized_ipa || "";
+            const ipaPair = renderIpaDiffPair(expIpa, recIpa);
+
+            return `<tr data-row-id="${escapeHtml(row.id)}" class="${isSelected ? "selected" : ""}">
+              <td class="mono">${escapeHtml(row.id)}</td>
+              <td>${variantBadgeHtml(row.variant)}</td>
+              <td>${engineFormatBadgeHtml(row)}</td>
+              <td class="td-wrap">${escapeHtml(row.raw_text)}</td>
+              <td class="mono td-wrap">
+                <div><span class="metric-muted">EXP:</span> ${ipaPair.expectedHtml}</div>
+                <div><span class="metric-muted">REC:</span> ${ipaPair.recognizedHtml}</div>
+              </td>
+              <td>${renderMiniPhysicalHtml(row)}</td>
+              <td>${statusBadgeHtml(row)}</td>
+              <td class="mono ${perCls}">${fmtNum(row.per, 3)}</td>
+              <td class="mono ${utmosCls}">${fmtNum(row.utmos, 2)}</td>
+              <td class="mono ${dnsmosCls}">${fmtNum(row.dnsmos, 2)}</td>
+              <td class="mono ${simCls}">${fmtNum(row.speaker_sim, 3)}</td>
+              <td class="mono">${escapeHtml(row.shard_name || "—")}</td>
+              <td>${audioCell}</td>
+            </tr>`;
+          })
+          .join("");
+      }
+
+      /* ---------- Acoustic Inspector & Web Audio Waveform ---------- */
+      function setPhysicalBar(valNode, barNode, score) {
+        if (score === null || score === undefined || Number.isNaN(Number(score))) {
+          valNode.textContent = "N/A";
+          barNode.style.width = "0%";
+          barNode.className = "phys-fill phys-fill--na";
+          return;
+        }
+        const num = Number(score);
+        const pct = Math.max(3, Math.min(100, Math.round(num * 100)));
+        valNode.textContent = num.toFixed(3);
+        barNode.style.width = `${pct}%`;
+        barNode.className = "phys-fill " + scoreToneClass(num);
+      }
+
+      function selectUtterance(row, loadAudioSrc) {
+        if (!row) return;
+        const th = state.thresholds;
+        state.selectedUtteranceId = row.id;
+
+        el.inspId.textContent = `${row.id} · speaker=${row.speaker_id || "—"}`;
+        el.inspText.textContent = row.raw_text || "—";
+
+        const expIpa = row.expected_ipa || row.ipa_phonemes || "";
+        const recIpa = row.recognized_ipa || "";
+        const ipaPair = renderIpaDiffPair(expIpa, recIpa);
+        el.inspIpa.innerHTML = ipaPair.expectedHtml;
+        el.inspRecIpa.innerHTML = ipaPair.recognizedHtml;
+
+        const srKhz = row.sample_rate ? `${Math.round(Number(row.sample_rate) / 1000)} kHz` : "24 kHz";
+        const fmtUpper = String(row.audio_format || "flac").toUpperCase();
+        const engineBadge = row.engine_used
+          ? `<span class="badge badge--engine">${escapeHtml(row.engine_used)}</span>`
+          : "";
+        const formatBadge = `<span class="badge badge--format">${srKhz} ${escapeHtml(fmtUpper)} Lossless</span>`;
+        const lufsBadge = row.lufs != null
+          ? `<span class="badge badge--lufs">${Number(row.lufs).toFixed(1)} LUFS</span>`
+          : "";
+        el.inspBadges.innerHTML =
+          variantBadgeHtml(row.variant) + " " + statusBadgeHtml(row) + " " + engineBadge + " " + formatBadge + " " + lufsBadge;
+
+        setPhysicalBar(el.inspGlottalVal, el.inspGlottalBar, row.glottal_stop_score);
+        setPhysicalBar(el.inspCentralVal, el.inspCentralBar, row.central_vowel_f2_score);
+
+        const rawCtcStr = row.raw_ctc_per != null ? ` / ${fmtNum(row.raw_ctc_per, 3)}` : "";
+        el.inspPer.textContent = fmtNum(row.per, 3) + rawCtcStr;
+        el.inspPer.className = "metric-cell-val " + (row.per == null ? "" : row.per <= th.maxPer ? "metric-pass" : "metric-fail");
+
+        el.inspUtmos.textContent = fmtNum(row.utmos, 2);
+        el.inspUtmos.className = "metric-cell-val " + (row.utmos == null ? "" : row.utmos >= th.minUtmos ? "metric-pass" : "metric-fail");
+
+        el.inspDnsmos.textContent = fmtNum(row.dnsmos, 2);
+        el.inspDnsmos.className = "metric-cell-val " + (row.dnsmos == null ? "" : row.dnsmos >= th.minDnsmos ? "metric-pass" : "metric-fail");
+
+        el.inspSim.textContent = fmtNum(row.speaker_sim, 3);
+        el.inspSim.className = "metric-cell-val " + (row.speaker_sim == null ? "" : row.speaker_sim >= th.minSim ? "metric-pass" : "metric-fail");
+
+        el.inspFormat.textContent = `${srKhz} ${fmtUpper}`;
+        const lufsVal = row.lufs != null ? `${Number(row.lufs).toFixed(1)} LUFS` : "—";
+        const durVal = row.duration_sec != null ? `${Number(row.duration_sec).toFixed(2)}s` : "—";
+        el.inspLufs.textContent = `${lufsVal} · ${durVal}`;
+
+        el.inspReason.textContent =
+          `Shard: ${row.shard_name || "NONE (purged)"} · Gate: ${row.failed_gate || "PASSED"} · ${row.reason || "OK"}`;
+
+        const hasAudio = Boolean(row.has_audio ?? row.has_opus);
+        if (loadAudioSrc && hasAudio) {
+          const targetUrl = `/api/dashboard/audio/${encodeURIComponent(row.id)}`;
+          if (el.opusPlayer.getAttribute("src") !== targetUrl) {
+            el.opusPlayer.setAttribute("src", targetUrl);
+          }
+        }
+
+        if (state.report) {
+          renderTable(state.report);
+        }
+        drawIdleWaveform();
+      }
+
+      function ensureWebAudioConnected() {
+        if (state.analyser) return true;
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return false;
+        try {
+          state.audioCtx = new AudioCtx();
+          state.analyser = state.audioCtx.createAnalyser();
+          state.analyser.fftSize = 256;
+          state.mediaSource = state.audioCtx.createMediaElementSource(el.opusPlayer);
+          state.mediaSource.connect(state.analyser);
+          state.analyser.connect(state.audioCtx.destination);
+          state.dataArray = new Uint8Array(state.analyser.frequencyBinCount);
+          return true;
+        } catch (_err) {
+          return false;
+        }
+      }
+
+      function hashString(str) {
+        let h = 2166136261;
+        for (let i = 0; i < str.length; i++) {
+          h ^= str.charCodeAt(i);
+          h = Math.imul(h, 16777619);
+        }
+        return Math.abs(h);
+      }
+
+      function drawIdleWaveform() {
+        const { ctx, width, height } = prepareHiDpiCanvas(el.waveformCanvas);
+        const midY = height / 2;
+
+        // Baseline grid
+        ctx.strokeStyle = "rgba(35, 39, 54, 0.9)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(0, midY);
+        ctx.lineTo(width, midY);
+        ctx.stroke();
+
+        const seed = hashString(state.selectedUtteranceId || "tupilingo_idle");
+        const barCount = 72;
+        const step = width / barCount;
+        const barW = Math.max(2, step * 0.56);
+
+        for (let i = 0; i < barCount; i++) {
+          const phase = (i * 0.37) + (seed % 97) * 0.1;
+          const env = Math.sin((i / barCount) * Math.PI);
+          const mag = (0.25 + 0.75 * Math.abs(Math.sin(phase) * Math.cos(phase * 0.43))) * env;
+          const h = Math.max(4, mag * (height * 0.72));
+          ctx.fillStyle = state.selectedUtteranceId ? "rgba(6, 182, 212, 0.55)" : "rgba(107, 114, 128, 0.35)";
+          ctx.fillRect(i * step + (step - barW) / 2, midY - h / 2, barW, h);
+        }
+      }
+
+      function startWaveformLoop() {
+        if (state.rafId) cancelAnimationFrame(state.rafId);
+
+        const renderFrame = () => {
+          if (el.opusPlayer.paused || el.opusPlayer.ended) {
+            state.rafId = null;
+            drawIdleWaveform();
+            if (state.report) renderTable(state.report);
+            return;
+          }
+
+          const { ctx, width, height } = prepareHiDpiCanvas(el.waveformCanvas);
+          const midY = height / 2;
+
+          ctx.strokeStyle = "rgba(35, 39, 54, 0.85)";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(0, midY);
+          ctx.lineTo(width, midY);
+          ctx.stroke();
+
+          if (state.analyser && state.dataArray) {
+            state.analyser.getByteTimeDomainData(state.dataArray);
+            ctx.lineWidth = 2;
+            ctx.strokeStyle = "#10b981";
+            ctx.beginPath();
+            const sliceWidth = width / state.dataArray.length;
+            let x = 0;
+            for (let i = 0; i < state.dataArray.length; i++) {
+              const v = state.dataArray[i] / 128.0;
+              const y = (v * height) / 2;
+              if (i === 0) ctx.moveTo(x, y);
+              else ctx.lineTo(x, y);
+              x += sliceWidth;
+            }
+            ctx.stroke();
+          } else {
+            // Fallback animated bars synchronized with playback clock
+            const t = el.opusPlayer.currentTime * 10;
+            const barCount = 64;
+            const step = width / barCount;
+            const barW = Math.max(2, step * 0.56);
+            for (let i = 0; i < barCount; i++) {
+              const h = Math.max(6, Math.abs(Math.sin(t + i * 0.35)) * height * 0.72);
+              ctx.fillStyle = "#10b981";
+              ctx.fillRect(i * step + (step - barW) / 2, midY - h / 2, barW, h);
+            }
+          }
+
+          state.rafId = requestAnimationFrame(renderFrame);
+        };
+
+        state.rafId = requestAnimationFrame(renderFrame);
+      }
+
+      async function playUtteranceAudio(row) {
+        const hasAudio = Boolean(row && (row.has_audio ?? row.has_opus));
+        if (!hasAudio) return;
+        selectUtterance(row, true);
+        state.playingUtteranceId = row.id;
+
+        ensureWebAudioConnected();
+        if (state.audioCtx && state.audioCtx.state === "suspended") {
+          try {
+            await state.audioCtx.resume();
+          } catch (_err) {
+            // Ignore autoplay restriction errors
+          }
+        }
+
+        const srKhz = row.sample_rate ? `${Math.round(Number(row.sample_rate) / 1000)} kHz` : "24 kHz";
+        const fmtUpper = String(row.audio_format || "flac").toUpperCase();
+        try {
+          await el.opusPlayer.play();
+          setStatus(`Playing ${srKhz} ${fmtUpper} from ${row.shard_name || "shard"}: ${row.id}`, false);
+        } catch (err) {
+          setStatus(`Loaded ${row.id} (${fmtUpper}; press ▶ in audio player): ${err.message}`, false);
+        }
+        if (state.report) renderTable(state.report);
+      }
+
+      /* ---------- Data Fetching & Mutations ---------- */
+      function buildReportQueryUrl() {
+        const params = new URLSearchParams();
+        const status = el.statusSelect.value;
+        const variant = el.variantSelect.value;
+        const q = el.searchInput.value.trim();
+        if (status) params.set("status", status);
+        if (variant) params.set("variant", variant);
+        if (q) params.set("q", q);
+        params.set("limit", "200");
+        const qs = params.toString();
+        return "/api/dashboard/report" + (qs ? "?" + qs : "");
+      }
+
+      function applyReport(report) {
+        state.report = report;
+        el.statusTimestamp.textContent = `generated_at: ${report.generated_at || "—"}`;
+        renderTelemetry(report);
+        renderKpis(report);
+        renderCharts(report);
+        renderSpeakerStrip(report);
+        renderTable(report);
+
+        const rows = report.utterances || [];
+        const current = rows.find((r) => r.id === state.selectedUtteranceId);
+        if (current) {
+          selectUtterance(current, false);
+        } else if (rows.length > 0) {
+          const preferred = rows.find((r) => Boolean(r.has_audio ?? r.has_opus)) || rows[0];
+          selectUtterance(preferred, true);
+        } else {
+          drawIdleWaveform();
+        }
+      }
+
+      async function fetchReport() {
+        setStatus("Fetching pipeline audit report…", false);
+        try {
+          const resp = await fetch(buildReportQueryUrl(), { headers: { Accept: "application/json" } });
+          if (!resp.ok) {
+            throw new Error(`HTTP ${resp.status}`);
+          }
+          const data = await resp.json();
+          applyReport(data);
+          setStatus(`Synced ${(data.utterances || []).length} rows · Total ${(data.summary_kpis || {}).total_utterances || 0} utterances`, false);
+        } catch (err) {
+          setStatus(`Failed to load report: ${err.message}`, true);
+          drawIdleWaveform();
+        }
+      }
+
+      async function triggerBatch() {
+        el.btnSynthesize.disabled = true;
+        const originalText = el.btnSynthesize.textContent;
+        const engineVal = (el.engineSelect && el.engineSelect.value) || "auto";
+        el.btnSynthesize.textContent = `Synthesizing (${engineVal})…`;
+        setStatus(`Running v2 single-pass batch (+8 · engine=${engineVal}) via Google Colab Tesla T4 Data Plane…`, false);
+        try {
+          const variantVal = el.variantSelect.value || null;
+          const resp = await fetch("/api/dashboard/run-batch", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              batch_size: 8,
+              variant: variantVal,
+              engine: engineVal,
+            }),
+          });
+          if (!resp.ok) {
+            const detail = await resp.text();
+            throw new Error(`HTTP ${resp.status}: ${detail}`);
+          }
+          const data = await resp.json();
+          const hasFilters = Boolean(el.statusSelect.value || el.variantSelect.value || el.searchInput.value.trim());
+          if (hasFilters) {
+            await fetchReport();
+          } else {
+            applyReport(data);
+          }
+          const approved = (data.summary_kpis || {}).approved_count || 0;
+          setStatus(`Batch complete (engine=${engineVal}) · Approved packaged utterances: ${approved}`, false);
+        } catch (err) {
+          setStatus(`Batch synthesis failed: ${err.message}`, true);
+        } finally {
+          el.btnSynthesize.disabled = false;
+          el.btnSynthesize.textContent = originalText;
+        }
+      }
+
+      function exportReportJson() {
+        if (!state.report) {
+          setStatus("No report loaded to export.", true);
+          return;
+        }
+        const blob = new Blob([JSON.stringify(state.report, null, 2)], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+        link.download = `tupilingo_pipeline_report_${stamp}.json`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        URL.revokeObjectURL(url);
+        setStatus("Exported current report JSON.", false);
+      }
+
+      /* ---------- Event Wiring ---------- */
+      el.btnSynthesize.addEventListener("click", triggerBatch);
+      el.btnRefresh.addEventListener("click", fetchReport);
+      el.btnExportJson.addEventListener("click", exportReportJson);
+
+      el.variantSelect.addEventListener("change", fetchReport);
+      el.statusSelect.addEventListener("change", fetchReport);
+      el.searchInput.addEventListener("input", () => {
+        if (state.searchDebounce) clearTimeout(state.searchDebounce);
+        state.searchDebounce = setTimeout(fetchReport, 220);
+      });
+      el.btnClearFilters.addEventListener("click", () => {
+        el.searchInput.value = "";
+        el.variantSelect.value = "";
+        el.statusSelect.value = "";
+        fetchReport();
+      });
+
+      el.btnBucketPer.addEventListener("click", () => {
+        state.bucketMode = "per";
+        el.btnBucketPer.classList.add("active");
+        el.btnBucketUtmos.classList.remove("active");
+        renderBucketChart(state.report);
+      });
+
+      el.btnBucketUtmos.addEventListener("click", () => {
+        state.bucketMode = "utmos";
+        el.btnBucketUtmos.classList.add("active");
+        el.btnBucketPer.classList.remove("active");
+        renderBucketChart(state.report);
+      });
+
+      el.utterancesTbody.addEventListener("click", (evt) => {
+        const rows = (state.report && state.report.utterances) || [];
+        const playBtn = evt.target.closest("[data-play-id]");
+        if (playBtn) {
+          evt.stopPropagation();
+          const id = playBtn.getAttribute("data-play-id");
+          const row = rows.find((r) => r.id === id);
+          if (row) playUtteranceAudio(row);
+          return;
+        }
+        const tr = evt.target.closest("tr[data-row-id]");
+        if (tr) {
+          const id = tr.getAttribute("data-row-id");
+          const row = rows.find((r) => r.id === id);
+          if (row) selectUtterance(row, true);
+        }
+      });
+
+      el.opusPlayer.addEventListener("play", () => {
+        ensureWebAudioConnected();
+        startWaveformLoop();
+        if (state.report) renderTable(state.report);
+      });
+      el.opusPlayer.addEventListener("pause", () => {
+        drawIdleWaveform();
+        if (state.report) renderTable(state.report);
+      });
+      el.opusPlayer.addEventListener("ended", () => {
+        state.playingUtteranceId = null;
+        drawIdleWaveform();
+        if (state.report) renderTable(state.report);
+      });
+
+      window.addEventListener("resize", () => {
+        drawIdleWaveform();
+        if (state.report && typeof window.Chart === "undefined") {
+          renderCharts(state.report);
+        }
+      });
+
+      /* ---------- Stage 3: VITS Fine-Tuning & Tupi TTS Playground ---------- */
+      function renderStage3Status(trainerStatus, kpis) {
+        const samplesEl = document.getElementById("stage3SamplesCount");
+        const epochsEl = document.getElementById("stage3EpochsRun");
+        const lossEl = document.getElementById("stage3LossDelta");
+        const ckptPathEl = document.getElementById("stage3CheckpointPath");
+        const badgeEl = document.getElementById("stage3CheckpointBadge");
+        if (!samplesEl) return;
+
+        const approvedCount = (kpis && kpis.approved_count != null) ? kpis.approved_count : null;
+        if (trainerStatus && typeof trainerStatus === "object") {
+          const samples = trainerStatus.samples_used ?? trainerStatus.approved_samples ?? approvedCount ?? "—";
+          const epochs = trainerStatus.epochs_completed ?? trainerStatus.epochs ?? "—";
+          const initLoss = trainerStatus.initial_loss != null ? Number(trainerStatus.initial_loss).toFixed(4) : "—";
+          const finalLoss = trainerStatus.final_loss != null ? Number(trainerStatus.final_loss).toFixed(4) : "—";
+          const ckpt = trainerStatus.checkpoint_path || "—";
+          const loaded = Boolean(trainerStatus.checkpoint_loaded || trainerStatus.checkpoint_path);
+
+          samplesEl.textContent = String(samples);
+          epochsEl.textContent = String(epochs);
+          lossEl.textContent = `${initLoss} → ${finalLoss}`;
+          ckptPathEl.textContent = String(ckpt);
+          if (badgeEl) {
+            setPill(badgeEl, loaded ? "CHECKPOINT: READY" : "CHECKPOINT: NOT LOADED", loaded ? "pill--ok" : "");
+          }
+        } else if (approvedCount != null) {
+          samplesEl.textContent = String(approvedCount);
+        }
+      }
+
+      async function triggerColabTraining() {
+        const btn = document.getElementById("btnTrainColab");
+        const epochsInput = document.getElementById("stage3EpochsInput");
+        const feedback = document.getElementById("stage3TrainFeedback");
+        if (!btn) return;
+        const epochs = Math.max(1, parseInt((epochsInput && epochsInput.value) || "3", 10) || 3);
+        const origText = btn.textContent;
+        btn.disabled = true;
+        btn.textContent = `Treinando VITS (${epochs} epochs)…`;
+        if (feedback) feedback.textContent = "Enviando job de fine-tuning VITS para Google Colab Tesla T4…";
+        try {
+          const resp = await fetch("/api/dashboard/train", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ epochs }),
+          });
+          if (!resp.ok) {
+            throw new Error(`HTTP ${resp.status}: ${await resp.text()}`);
+          }
+          const data = await resp.json();
+          renderStage3Status(data, state.report && state.report.summary_kpis);
+          if (feedback) {
+            feedback.textContent = `Fine-tuning concluído (${data.status || "OK"}).`;
+          }
+          setStatus("Stage 3 VITS fine-tuning completed on Google Colab Tesla T4.", false);
+        } catch (err) {
+          if (feedback) feedback.textContent = `Erro no treino: ${err.message}`;
+          setStatus(`VITS fine-tuning failed: ${err.message}`, true);
+        } finally {
+          btn.disabled = false;
+          btn.textContent = origText;
+        }
+      }
+
+      async function synthesizeTupiPlayground() {
+        const btn = document.getElementById("btnSpeakTupi");
+        const textInput = document.getElementById("ttsTextInput");
+        const variantSel = document.getElementById("ttsVariantSelect");
+        const speakerSel = document.getElementById("ttsSpeakerSelect");
+        const metaBox = document.getElementById("ttsMetaOutput");
+        const player = document.getElementById("ttsAudioPlayer");
+        const feedback = document.getElementById("ttsFeedback");
+        if (!btn || !textInput) return;
+
+        const textTupi = (textInput.value || "").trim() || textInput.placeholder || "ka'a poranga ybyrá";
+        const origText = btn.textContent;
+        btn.disabled = true;
+        btn.textContent = "Sintetizando…";
+        if (feedback) feedback.textContent = "Chamando /api/dashboard/speak no Colab Tesla T4…";
+        try {
+          const resp = await fetch("/api/dashboard/speak", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              text_tupi: textTupi,
+              variant: (variantSel && variantSel.value) || "TUPI_CLASSICO",
+              speaker_id: (speakerSel && speakerSel.value) || "spk_f_01",
+            }),
+          });
+          if (!resp.ok) {
+            throw new Error(`HTTP ${resp.status}: ${await resp.text()}`);
+          }
+          const data = await resp.json();
+          if (metaBox) metaBox.style.display = "block";
+          const ipaEl = document.getElementById("ttsIpaExpected");
+          const grnEl = document.getElementById("ttsGuaraniBridge");
+          const engEl = document.getElementById("ttsEngineUsed");
+          const ckptEl = document.getElementById("ttsCheckpointLoaded");
+          if (ipaEl) ipaEl.textContent = data.ipa_expected || "—";
+          if (grnEl) grnEl.textContent = data.guarani_bridge || "—";
+          if (engEl) engEl.textContent = data.engine_used || "—";
+          if (ckptEl) ckptEl.textContent = data.checkpoint_loaded ? "LOADED" : "BASE";
+
+          if (player && data.audio_b64) {
+            const fmt = String(data.audio_format || "flac").toLowerCase();
+            const mime = fmt === "wav" ? "audio/wav" : "audio/flac";
+            player.src = `data:${mime};base64,${data.audio_b64}`;
+            player.style.display = "block";
+            player.load();
+          }
+          if (feedback) feedback.textContent = "Áudio Tupi sintetizado com sucesso.";
+        } catch (err) {
+          if (feedback) feedback.textContent = `Erro na síntese: ${err.message}`;
+          setStatus(`Tupi TTS Playground failed: ${err.message}`, true);
+        } finally {
+          btn.disabled = false;
+          btn.textContent = origText;
+        }
+      }
+
+      const btnTrainColab = document.getElementById("btnTrainColab");
+      if (btnTrainColab) btnTrainColab.addEventListener("click", triggerColabTraining);
+      const btnSpeakTupi = document.getElementById("btnSpeakTupi");
+      if (btnSpeakTupi) btnSpeakTupi.addEventListener("click", synthesizeTupiPlayground);
+
+      /* ---------- Continuous Audio Generation Loop ---------- */
+      let loopPollTimer = null;
+      let lastLoopIter = -1;
+
+      function renderLoopStatus(data) {
+        if (!data) return;
+        const badge = document.getElementById("loopStatusBadge");
+        const iterEl = document.getElementById("loopIterCounter");
+        const appEl = document.getElementById("loopApprovedCounter");
+        const rejEl = document.getElementById("loopRejectedCounter");
+        const errEl = document.getElementById("loopErrorCounter");
+        const errBanner = document.getElementById("loopLastErrorBanner");
+        const consoleEl = document.getElementById("loopLogConsole");
+        const btnStart = document.getElementById("btnStartLoop");
+        const btnStop = document.getElementById("btnStopLoop");
+
+        const running = Boolean(data.running);
+        const status = data.status || "IDLE";
+        const errCount = Number(data.error_count || 0);
+
+        if (badge) {
+          badge.className = "pill " + (
+            errCount > 0 && !running ? "pill--warn" :
+            running ? "pill--cyan" :
+            status === "COMPLETED" ? "pill--ok" : ""
+          );
+          const span = badge.querySelector("span:last-child");
+          if (span) span.textContent = running ? `LOOP: ${data.current_iteration}/${data.loop_size}` : `LOOP: ${status}`;
+        }
+        if (iterEl) iterEl.textContent = `${data.current_iteration || 0} / ${data.loop_size || 0}`;
+        if (appEl) appEl.textContent = String(data.total_approved ?? 0);
+        if (rejEl) rejEl.textContent = String(data.total_rejected ?? 0);
+        if (errEl) {
+          errEl.textContent = String(errCount);
+          errEl.style.color = errCount > 0 ? "#f87171" : "";
+        }
+        if (errBanner) {
+          if (data.last_error) {
+            errBanner.style.display = "block";
+            errBanner.textContent = `Último erro: ${data.last_error}`;
+          } else {
+            errBanner.style.display = "none";
+            errBanner.textContent = "";
+          }
+        }
+        if (btnStart) btnStart.disabled = running;
+        if (btnStop) btnStop.disabled = !running;
+
+        if (consoleEl) {
+          const logs = Array.isArray(data.logs) ? data.logs : [];
+          if (!logs.length) {
+            consoleEl.innerHTML = '<div style="opacity:0.55;">Aguardando início do loop...</div>';
+          } else {
+            consoleEl.innerHTML = logs.map((entry) => {
+              const color = entry.level === "ERROR" ? "#f87171" : entry.level === "OK" ? "#34d399" : "#94a3b8";
+              return `<div style="color:${color};">[${escapeHtml(entry.timestamp || "--:--:--")}] [${escapeHtml(entry.level || "INFO")}] ${escapeHtml(entry.message || "")}</div>`;
+            }).join("");
+            consoleEl.scrollTop = consoleEl.scrollHeight;
+          }
+        }
+
+        if (Number(data.current_iteration || 0) !== lastLoopIter && Number(data.current_iteration || 0) > 0) {
+          lastLoopIter = Number(data.current_iteration || 0);
+          fetchReport();
+        }
+      }
+
+      async function pollLoopStatus() {
+        try {
+          const resp = await fetch("/api/dashboard/loop/status", { cache: "no-store" });
+          if (!resp.ok) return;
+          const data = await resp.json();
+          renderLoopStatus(data);
+          if (data.running && !loopPollTimer) {
+            loopPollTimer = setInterval(pollLoopStatus, 1500);
+          } else if (!data.running && loopPollTimer) {
+            clearInterval(loopPollTimer);
+            loopPollTimer = null;
+            fetchReport();
+          }
+        } catch (_) {}
+      }
+
+      async function startAudioLoop() {
+        const sizeInput = document.getElementById("loopSizeInput");
+        const batchInput = document.getElementById("loopBatchSizeInput");
+        const engineSel = document.getElementById("loopEngineSelect");
+        const stopErrEl = document.getElementById("loopStopOnError");
+        const loopSize = Math.max(1, Math.min(500, Number((sizeInput && sizeInput.value) || 10)));
+        const batchSize = Math.max(1, Math.min(100, Number((batchInput && batchInput.value) || 8)));
+        const engineVal = (engineSel && engineSel.value) || "auto";
+        const variantVal = (el.variantSelect && el.variantSelect.value) || null;
+        lastLoopIter = -1;
+        try {
+          const resp = await fetch("/api/dashboard/loop/start", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              loop_size: loopSize,
+              batch_size: batchSize,
+              variant: variantVal,
+              engine: engineVal,
+              stop_on_error: Boolean(stopErrEl && stopErrEl.checked),
+            }),
+          });
+          if (!resp.ok) {
+            throw new Error(`HTTP ${resp.status}: ${await resp.text()}`);
+          }
+          const data = await resp.json();
+          renderLoopStatus(data);
+          if (!loopPollTimer) {
+            loopPollTimer = setInterval(pollLoopStatus, 1500);
+          }
+          setStatus(`Loop de geração iniciado (${loopSize}x${batchSize}, engine=${engineVal}).`, false);
+        } catch (err) {
+          setStatus(`Falha ao iniciar loop: ${err.message}`, true);
+        }
+      }
+
+      async function stopAudioLoop() {
+        try {
+          const resp = await fetch("/api/dashboard/loop/stop", { method: "POST" });
+          if (resp.ok) {
+            renderLoopStatus(await resp.json());
+            setStatus("Solicitada parada do loop de geração.", false);
+          }
+        } catch (err) {
+          setStatus(`Falha ao parar loop: ${err.message}`, true);
+        }
+      }
+
+      const btnStartLoop = document.getElementById("btnStartLoop");
+      if (btnStartLoop) btnStartLoop.addEventListener("click", startAudioLoop);
+      const btnStopLoop = document.getElementById("btnStopLoop");
+      if (btnStopLoop) btnStopLoop.addEventListener("click", stopAudioLoop);
+
+      drawIdleWaveform();
+      fetchReport();
+      pollLoopStatus();
+    })();
+  </script>
+</body>
+</html>

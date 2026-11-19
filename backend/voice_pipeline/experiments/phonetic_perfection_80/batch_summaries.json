@@ -1,0 +1,341 @@
+[
+  {
+    "batch_index": 1,
+    "batch_id": "batch_01",
+    "architecture": "arch_c_mms_seedvc_whisper",
+    "engine": "mms_grn_seedvc",
+    "focus": "Baseline Seed-VC Whisper (spk_f_01/m_01)",
+    "params": {
+      "speaking_rate": 0.88,
+      "glottal_dip_ms": 30.0,
+      "f2_boost_gain": 0.2,
+      "nasal_shelf_db": 1.0,
+      "is_optimized": false,
+      "speakers": [
+        "spk_f_01",
+        "spk_m_01"
+      ]
+    },
+    "num_audios": 8,
+    "approved_count": 0,
+    "critical_failure_count": 21,
+    "avg_global_score": 47.92,
+    "avg_identidade_fonemica": 33.06,
+    "avg_qualidade_vocalica": 89.68,
+    "avg_nasalizacao": 74.77,
+    "avg_naturalidade": 74.95,
+    "avg_strict_per": 0.8958,
+    "avg_allophone_per": 0.8161,
+    "issues": [
+      "PHONEME_SUBSTITUTION",
+      "SEGMENT_OMISSION",
+      "CROSS_VARIETY_DRIFT",
+      "EPENTHESIS_INSERTION"
+    ]
+  },
+  {
+    "batch_index": 2,
+    "batch_id": "batch_02",
+    "architecture": "arch_a_mms_direct_ir",
+    "engine": "mms_grn_direct",
+    "focus": "IR Guarani bridge + speaking_rate=0.84 (spk_m_01)",
+    "params": {
+      "speaking_rate": 0.84,
+      "glottal_dip_ms": 32.0,
+      "f2_boost_gain": 0.28,
+      "nasal_shelf_db": 2.0,
+      "is_optimized": false,
+      "speakers": [
+        "spk_m_01"
+      ]
+    },
+    "num_audios": 8,
+    "approved_count": 0,
+    "critical_failure_count": 20,
+    "avg_global_score": 49.19,
+    "avg_identidade_fonemica": 25.12,
+    "avg_qualidade_vocalica": 88.34,
+    "avg_nasalizacao": 76.16,
+    "avg_naturalidade": 72.88,
+    "avg_strict_per": 1.0833,
+    "avg_allophone_per": 0.738,
+    "issues": [
+      "PHONEME_SUBSTITUTION",
+      "SEGMENT_OMISSION",
+      "CROSS_VARIETY_DRIFT",
+      "EPENTHESIS_INSERTION"
+    ]
+  },
+  {
+    "batch_index": 3,
+    "batch_id": "batch_03",
+    "architecture": "arch_d_hybrid_formant_vits",
+    "engine": "mms_grn_direct",
+    "focus": "IR + Hybrid Formant/Nasal/Glottal Sculptor (spk_m_01/m_02)",
+    "params": {
+      "speaking_rate": 0.83,
+      "glottal_dip_ms": 35.0,
+      "f2_boost_gain": 0.35,
+      "nasal_shelf_db": 2.5,
+      "is_optimized": false,
+      "speakers": [
+        "spk_m_01",
+        "spk_m_02"
+      ]
+    },
+    "num_audios": 8,
+    "approved_count": 0,
+    "critical_failure_count": 17,
+    "avg_global_score": 49.09,
+    "avg_identidade_fonemica": 30.28,
+    "avg_qualidade_vocalica": 91.28,
+    "avg_nasalizacao": 76.88,
+    "avg_naturalidade": 71.1,
+    "avg_strict_per": 0.8661,
+    "avg_allophone_per": 0.6409,
+    "issues": [
+      "PHONEME_SUBSTITUTION",
+      "EPENTHESIS_INSERTION",
+      "CROSS_VARIETY_DRIFT",
+      "SEGMENT_OMISSION"
+    ]
+  },
+  {
+    "batch_index": 4,
+    "batch_id": "batch_04",
+    "architecture": "arch_e_kokoro_pt",
+    "engine": "kokoro_ipa",
+    "focus": "PT-BR Kokoro control batch (exposes Tupi contrast loss)",
+    "params": {
+      "speaking_rate": 1.0,
+      "glottal_dip_ms": 0.0,
+      "f2_boost_gain": 0.0,
+      "nasal_shelf_db": 0.0,
+      "is_optimized": false,
+      "speakers": [
+        "spk_f_01",
+        "spk_m_01"
+      ]
+    },
+    "num_audios": 8,
+    "approved_count": 0,
+    "critical_failure_count": 16,
+    "avg_global_score": 43.76,
+    "avg_identidade_fonemica": 2.9,
+    "avg_qualidade_vocalica": 75.5,
+    "avg_nasalizacao": 72.25,
+    "avg_naturalidade": 77.18,
+    "avg_strict_per": 1.0,
+    "avg_allophone_per": 0.9613,
+    "issues": [
+      "PHONEME_SUBSTITUTION",
+      "SEGMENT_OMISSION"
+    ]
+  },
+  {
+    "batch_index": 5,
+    "batch_id": "batch_05",
+    "architecture": "arch_b_mms_seedvc_xlsr",
+    "engine": "mms_grn_seedvc",
+    "focus": "Seed-VC XLS-R / mms_grn_seedvc w/ IR bridge & multi-speaker",
+    "params": {
+      "speaking_rate": 0.85,
+      "glottal_dip_ms": 34.0,
+      "f2_boost_gain": 0.25,
+      "nasal_shelf_db": 1.8,
+      "is_optimized": false,
+      "speakers": [
+        "spk_f_01",
+        "spk_f_02",
+        "spk_m_01",
+        "spk_m_02"
+      ]
+    },
+    "num_audios": 8,
+    "approved_count": 0,
+    "critical_failure_count": 13,
+    "avg_global_score": 54.44,
+    "avg_identidade_fonemica": 49.35,
+    "avg_qualidade_vocalica": 74.44,
+    "avg_nasalizacao": 71.62,
+    "avg_naturalidade": 74.98,
+    "avg_strict_per": 0.6119,
+    "avg_allophone_per": 0.4714,
+    "issues": [
+      "PHONEME_SUBSTITUTION",
+      "EPENTHESIS_INSERTION",
+      "CROSS_VARIETY_DRIFT",
+      "SEGMENT_OMISSION"
+    ]
+  },
+  {
+    "batch_index": 6,
+    "batch_id": "batch_06",
+    "architecture": "arch_d_hybrid_formant_vits",
+    "engine": "mms_grn_direct",
+    "focus": "Complex /ʔ/ & /ɨ/ stress batch (glottal + central vowels)",
+    "params": {
+      "speaking_rate": 0.83,
+      "glottal_dip_ms": 35.0,
+      "f2_boost_gain": 0.35,
+      "nasal_shelf_db": 2.5,
+      "is_optimized": false,
+      "speakers": [
+        "spk_f_01",
+        "spk_m_01"
+      ]
+    },
+    "num_audios": 8,
+    "approved_count": 0,
+    "critical_failure_count": 19,
+    "avg_global_score": 48.0,
+    "avg_identidade_fonemica": 26.38,
+    "avg_qualidade_vocalica": 93.46,
+    "avg_nasalizacao": 71.72,
+    "avg_naturalidade": 78.27,
+    "avg_strict_per": 0.8333,
+    "avg_allophone_per": 0.724,
+    "issues": [
+      "PHONEME_SUBSTITUTION",
+      "SEGMENT_OMISSION",
+      "CROSS_VARIETY_DRIFT",
+      "EPENTHESIS_INSERTION"
+    ]
+  },
+  {
+    "batch_index": 7,
+    "batch_id": "batch_07",
+    "architecture": "arch_d_hybrid_formant_vits",
+    "engine": "mms_grn_direct",
+    "focus": "Nasal harmony & prenasalized stops (/ᵐb, ⁿd, ᵑɡ, ɲ, r̃/)",
+    "params": {
+      "speaking_rate": 0.83,
+      "glottal_dip_ms": 35.0,
+      "f2_boost_gain": 0.35,
+      "nasal_shelf_db": 2.5,
+      "is_optimized": false,
+      "speakers": [
+        "spk_f_02",
+        "spk_m_02"
+      ]
+    },
+    "num_audios": 8,
+    "approved_count": 4,
+    "critical_failure_count": 9,
+    "avg_global_score": 66.58,
+    "avg_identidade_fonemica": 58.14,
+    "avg_qualidade_vocalica": 72.88,
+    "avg_nasalizacao": 100.0,
+    "avg_naturalidade": 75.68,
+    "avg_strict_per": 0.5062,
+    "avg_allophone_per": 0.3894,
+    "issues": [
+      "PHONEME_SUBSTITUTION",
+      "CROSS_VARIETY_DRIFT",
+      "SEGMENT_OMISSION"
+    ]
+  },
+  {
+    "batch_index": 8,
+    "batch_id": "batch_08",
+    "architecture": "arch_a_mms_direct_ir",
+    "engine": "mms_grn_direct",
+    "focus": "Long Tupi Antigo sentences & hiatuses (oo, aa, ka'a, kuarasy)",
+    "params": {
+      "speaking_rate": 0.84,
+      "glottal_dip_ms": 32.0,
+      "f2_boost_gain": 0.28,
+      "nasal_shelf_db": 2.0,
+      "is_optimized": false,
+      "speakers": [
+        "spk_m_01",
+        "spk_f_01"
+      ]
+    },
+    "num_audios": 8,
+    "approved_count": 1,
+    "critical_failure_count": 13,
+    "avg_global_score": 55.37,
+    "avg_identidade_fonemica": 69.25,
+    "avg_qualidade_vocalica": 83.28,
+    "avg_nasalizacao": 77.4,
+    "avg_naturalidade": 77.61,
+    "avg_strict_per": 0.4062,
+    "avg_allophone_per": 0.2745,
+    "issues": [
+      "SEGMENT_OMISSION",
+      "PHONEME_SUBSTITUTION",
+      "CROSS_VARIETY_DRIFT",
+      "EPENTHESIS_INSERTION"
+    ]
+  },
+  {
+    "batch_index": 9,
+    "batch_id": "batch_09",
+    "architecture": "arch_d_hybrid_formant_vits",
+    "engine": "mms_grn_direct",
+    "focus": "Optimized winning architecture (post-diagnostic calibration pass 1)",
+    "params": {
+      "speaking_rate": 0.83,
+      "glottal_dip_ms": 37.0,
+      "f2_boost_gain": 0.38,
+      "nasal_shelf_db": 2.5,
+      "is_optimized": true,
+      "speakers": [
+        "spk_f_01",
+        "spk_m_01"
+      ]
+    },
+    "num_audios": 8,
+    "approved_count": 0,
+    "critical_failure_count": 17,
+    "avg_global_score": 47.99,
+    "avg_identidade_fonemica": 32.57,
+    "avg_qualidade_vocalica": 89.31,
+    "avg_nasalizacao": 76.88,
+    "avg_naturalidade": 72.03,
+    "avg_strict_per": 0.9152,
+    "avg_allophone_per": 0.594,
+    "issues": [
+      "PHONEME_SUBSTITUTION",
+      "CROSS_VARIETY_DRIFT",
+      "SEGMENT_OMISSION",
+      "EPENTHESIS_INSERTION"
+    ]
+  },
+  {
+    "batch_index": 10,
+    "batch_id": "batch_10",
+    "architecture": "arch_d_hybrid_formant_vits",
+    "engine": "mms_grn_direct",
+    "focus": "Optimized winning architecture on final held-out multi-speaker set",
+    "params": {
+      "speaking_rate": 0.83,
+      "glottal_dip_ms": 37.0,
+      "f2_boost_gain": 0.38,
+      "nasal_shelf_db": 2.5,
+      "is_optimized": true,
+      "speakers": [
+        "spk_f_01",
+        "spk_f_02",
+        "spk_m_01",
+        "spk_m_02"
+      ]
+    },
+    "num_audios": 8,
+    "approved_count": 1,
+    "critical_failure_count": 14,
+    "avg_global_score": 54.54,
+    "avg_identidade_fonemica": 34.01,
+    "avg_qualidade_vocalica": 91.84,
+    "avg_nasalizacao": 74.14,
+    "avg_naturalidade": 76.97,
+    "avg_strict_per": 0.8571,
+    "avg_allophone_per": 0.6699,
+    "issues": [
+      "PHONEME_SUBSTITUTION",
+      "CROSS_VARIETY_DRIFT",
+      "EPENTHESIS_INSERTION"
+    ]
+  }
+]

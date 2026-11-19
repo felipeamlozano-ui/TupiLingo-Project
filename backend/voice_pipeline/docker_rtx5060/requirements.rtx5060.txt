@@ -1,0 +1,26 @@
+# Production Data Plane & 5-Gate Bunker dependencies for RTX 5060 Blackwell (sm_120, CUDA 12.8+)
+# Note: torch>=2.6.0, torchvision>=0.21.0 & torchaudio>=2.6.0 are installed from PyTorch cu128 wheel index in Dockerfile.rtx5060.
+# Intentionally decoupled from Control Plane / Observatory (no aiosqlite / jinja2 required here).
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+pydantic>=2.10.0
+pydantic-settings>=2.7.0
+numpy>=2.1.0
+scipy>=1.14.0
+soundfile>=0.12.1
+librosa>=0.10.2
+onnxruntime-gpu>=1.20.0,<1.24.0
+transformers>=4.48.0
+huggingface-hub>=0.28.0
+accelerate>=1.3.0
+safetensors>=0.5.0
+kokoro>=0.9.4
+kokoro-onnx>=0.6.1
+speechbrain>=1.0.3
+silero-vad>=5.1
+imageio-ffmpeg>=0.5.1
+httpx>=0.28.0
+einops>=0.8.0
+munch>=4.0.0
+pyyaml>=6.0.2
+matplotlib>=3.9.0

@@ -1,0 +1,12 @@
+{
+  "state_dict": {},
+  "meta": {
+    "mode": "TEST_MOCK",
+    "samples_used": 22,
+    "epochs": 1,
+    "learning_rate": 2e-05,
+    "initial_loss": 1.25,
+    "final_loss": 0.875,
+    "created_at": "2026-11-19T01:48:02.949513+00:00"
+  }
+}

@@ -1,0 +1,64 @@
+{
+  "speakers": [
+    {
+      "speaker_id": "spk_f_01",
+      "gender": "F",
+      "file": "spk_f_01.wav",
+      "source_dataset": "freds0/cml_tts_dataset_portuguese",
+      "license": "CC-BY-4.0",
+      "source_split": "dev",
+      "client_id": 6549,
+      "sample_rate": 24000,
+      "duration_sec": 11.76,
+      "f0_median_hz": 226.19,
+      "snr_db": 61.45,
+      "kokoro_voice_pair": "pf_dora",
+      "transcript": "Eu falarei por ti e tu fazes-lhe a cortesia e mais nada, percebeste? De chapéu na mão. Percebi, minha mãe. Maria Alexandrona."
+    },
+    {
+      "speaker_id": "spk_f_02",
+      "gender": "F",
+      "file": "spk_f_02.wav",
+      "source_dataset": "freds0/cml_tts_dataset_portuguese",
+      "license": "CC-BY-4.0",
+      "source_split": "dev",
+      "client_id": 9056,
+      "sample_rate": 24000,
+      "duration_sec": 9.2,
+      "f0_median_hz": 214.79,
+      "snr_db": 51.67,
+      "kokoro_voice_pair": "pf_dora",
+      "transcript": "Vive em sua casa, que foi confiscada ao Marquês de Castelo Rodrigo, que seguiu o partido da Castela quando Portugal se rebelou."
+    },
+    {
+      "speaker_id": "spk_m_01",
+      "gender": "M",
+      "file": "spk_m_01.wav",
+      "source_dataset": "freds0/cml_tts_dataset_portuguese",
+      "license": "CC-BY-4.0",
+      "source_split": "dev",
+      "client_id": 8655,
+      "sample_rate": 24000,
+      "duration_sec": 12.3,
+      "f0_median_hz": 103.92,
+      "snr_db": 62.48,
+      "kokoro_voice_pair": "pm_alex",
+      "transcript": "tendo representado por vezes São Paulo na Câmara dos Deputados. Foi, depois da República, Intendente Municipal da Capital Federal."
+    },
+    {
+      "speaker_id": "spk_m_02",
+      "gender": "M",
+      "file": "spk_m_02.wav",
+      "source_dataset": "freds0/cml_tts_dataset_portuguese",
+      "license": "CC-BY-4.0",
+      "source_split": "dev",
+      "client_id": 12710,
+      "sample_rate": 24000,
+      "duration_sec": 11.12,
+      "f0_median_hz": 123.46,
+      "snr_db": 59.44,
+      "kokoro_voice_pair": "pm_alex",
+      "transcript": "calça. Pantoja sorriu acompanhando o gesto. Quanto ao Július Municipal, continuou o escrivão. É verdade, é um senhor cheio de maçadas esse doutor Maciel."
+    }
+  ]
+}

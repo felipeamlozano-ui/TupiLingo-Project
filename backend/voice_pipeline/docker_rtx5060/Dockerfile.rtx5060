@@ -1,0 +1,50 @@
+# TupiLingo Node 2 RTX 5060 (Blackwell sm_120) Data Plane & 5-Gate Bunker
+FROM nvidia/cuda:12.8.1-cudnn-runtime-ubuntu24.04
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PYTHONPATH=/app \
+    HF_HOME=/app/.hf_cache \
+    TORCH_CUDA_ARCH_LIST="12.0" \
+    CUDA_DEVICE_ORDER=PCI_BUS_ID \
+    VOICE_PIPELINE_MODE=REAL \
+    CACHE_DIR=/dev/shm/rtx_ram_cache
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    python3 \
+    python3-pip \
+    python3-venv \
+    ffmpeg \
+    libsndfile1 \
+    espeak-ng \
+    git \
+    curl \
+    ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+RUN python3 -m venv /opt/venv
+ENV PATH="/opt/venv/bin:${PATH}"
+
+RUN pip install --upgrade pip setuptools wheel && \
+    pip install --index-url https://download.pytorch.org/whl/cu128 \
+    "torch>=2.6.0" "torchvision>=0.21.0" "torchaudio>=2.6.0"
+
+COPY docker_rtx5060/requirements.rtx5060.txt /tmp/requirements.rtx5060.txt
+RUN pip install -r /tmp/requirements.rtx5060.txt && rm -f /tmp/requirements.rtx5060.txt
+
+RUN git clone --depth 1 https://github.com/Plachtaa/seed-vc.git /app/seed-vc
+
+COPY . /app/voice_pipeline
+
+RUN mkdir -p /dev/shm/rtx_ram_cache /app/.hf_cache
+
+EXPOSE 8000
+
+HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=3 \
+    CMD curl -fsS http://127.0.0.1:8000/health || exit 1
+
+CMD ["uvicorn", "voice_pipeline.data_plane.app:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]

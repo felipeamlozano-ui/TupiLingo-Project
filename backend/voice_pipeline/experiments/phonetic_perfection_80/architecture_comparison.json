@@ -1,0 +1,59 @@
+{
+  "by_architecture": {
+    "arch_a_mms_direct_ir": {
+      "count": 16,
+      "avg_global_score": 52.28,
+      "approved_rate": 0.0625,
+      "avg_strict_per": 0.7448,
+      "avg_allophone_per": 0.5063,
+      "critical_failures_total": 33
+    },
+    "arch_b_mms_seedvc_xlsr": {
+      "count": 8,
+      "avg_global_score": 54.44,
+      "approved_rate": 0.0,
+      "avg_strict_per": 0.6119,
+      "avg_allophone_per": 0.4714,
+      "critical_failures_total": 13
+    },
+    "arch_c_mms_seedvc_whisper": {
+      "count": 8,
+      "avg_global_score": 47.92,
+      "approved_rate": 0.0,
+      "avg_strict_per": 0.8958,
+      "avg_allophone_per": 0.8161,
+      "critical_failures_total": 21
+    },
+    "arch_d_hybrid_formant_vits": {
+      "count": 40,
+      "avg_global_score": 53.24,
+      "approved_rate": 0.125,
+      "avg_strict_per": 0.7956,
+      "avg_allophone_per": 0.6037,
+      "critical_failures_total": 76
+    },
+    "arch_e_kokoro_pt": {
+      "count": 8,
+      "avg_global_score": 43.76,
+      "approved_rate": 0.0,
+      "avg_strict_per": 1.0,
+      "avg_allophone_per": 0.9613,
+      "critical_failures_total": 16
+    }
+  },
+  "before_vs_after": {
+    "optimization_params": {
+      "winning_architecture": "arch_d_hybrid_formant_vits",
+      "glottal_dip_ms": 37.0,
+      "f2_boost_gain": 0.38,
+      "nasal_shelf_db": 2.5,
+      "diagnostic_reasons": [
+        "Winner arch_d_hybrid_formant_vits already strong; fine-tuned glottal_dip_ms=37.0ms, f2_boost_gain=0.38."
+      ]
+    },
+    "before_avg_global_score": 52.94,
+    "after_avg_global_score": 51.26,
+    "before_approved_rate": 0.0893,
+    "after_approved_rate": 0.0625
+  }
+}

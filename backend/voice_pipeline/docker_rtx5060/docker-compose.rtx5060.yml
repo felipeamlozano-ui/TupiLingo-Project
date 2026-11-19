@@ -1,0 +1,33 @@
+services:
+  rtx5060-bunker:
+    build:
+      context: ..
+      dockerfile: docker_rtx5060/Dockerfile.rtx5060
+    image: tupilingo/voice-bunker-rtx5060:blackwell-cu128
+    container_name: tupilingo-rtx5060-bunker
+    restart: unless-stopped
+    ports:
+      # Bind exclusively on loopback so Node 1 reaches it solely via Tailscale SSH tunnel
+      - "127.0.0.1:8000:8000"
+    environment:
+      - VOICE_PIPELINE_MODE=REAL
+      - CACHE_DIR=/dev/shm/rtx_ram_cache
+      - CUDA_VISIBLE_DEVICES=0
+      - PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
+      - NVIDIA_DRIVER_CAPABILITIES=compute,utility
+      - TORCH_CUDA_ARCH_LIST=12.0
+    tmpfs:
+      - /dev/shm/rtx_ram_cache:rw,noexec,nosuid,size=2048m
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
