@@ -136,8 +136,15 @@ class TrainTupiModelRequest(BaseModel):
 
     epochs: int = Field(default=3, ge=1, le=50)
     learning_rate: float = Field(default=2e-5, gt=0.0, le=1e-2)
+    encoder_lr: float = Field(default=5e-6, gt=0.0, le=1e-2)
+    decoder_lr: float = Field(default=2e-5, gt=0.0, le=1e-2)
     batch_size: int = Field(default=2, ge=1, le=16)
-    max_samples: int = Field(default=64, ge=1, le=1000)
+    grad_accum_steps: int = Field(default=1, ge=1, le=16)
+    max_samples: Optional[int] = Field(default=None, ge=1, le=200000)
+    freeze_text_and_duration: bool = False
+    shuffle_seed: int = 1337
+    real_repeat: int = Field(default=3, ge=1, le=10)
+    val_fraction: float = Field(default=0.10, ge=0.0, le=0.5)
     checkpoint_name: str = "tupi_vits_api_v1.pt"
     use_fp16: bool = True
     min_samples: int = Field(default=1, ge=1)
@@ -151,10 +158,29 @@ class TrainTupiModelResponse(BaseModel):
     epochs_completed: int
     initial_loss: Optional[float] = None
     final_loss: Optional[float] = None
+    train_loss: Optional[float] = None
+    val_loss: Optional[float] = None
+    val_samples: int = 0
+    tier_counts: dict[str, int] = Field(default_factory=dict)
     checkpoint_path: Optional[str] = None
     device: str
     elapsed_sec: float
     detail: str = ""
+
+
+class SampleAnnotation(BaseModel):
+    """Anotação de qualidade e elegibilidade para amostra no Colab."""
+
+    utterance_id: str
+    quality_tier: Literal["platinum", "gold", "silver", "rejected"]
+    phoneme_accuracy_pct: Optional[float] = None
+    excluded_from_training: bool = False
+
+
+class AnnotateSamplesRequest(BaseModel):
+    """Lote de anotações de tier/acurácia para atualizar manifest.jsonl."""
+
+    items: list[SampleAnnotation]
 
 
 class TTSSpeakRequest(BaseModel):

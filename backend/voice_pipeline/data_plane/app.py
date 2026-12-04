@@ -18,6 +18,7 @@ from voice_pipeline.data_plane.audio_packager import LosslessAudioPackager
 from voice_pipeline.data_plane.bunker.bunker_runner import SecurityBunkerRunner
 from voice_pipeline.data_plane.cache_manager import RTXCacheManager
 from voice_pipeline.data_plane.colab_trainer import ColabTupiVITSTrainer
+from voice_pipeline.data_plane.native_service import NativeSynthesisService
 from voice_pipeline.data_plane.stage1_synthesizer import Stage1RawSynthesizer
 from voice_pipeline.data_plane.stage2_enhancer import Stage2AcousticEnhancer
 from voice_pipeline.data_plane.vram_pool import RTX5060ModelPool
@@ -35,6 +36,7 @@ from voice_pipeline.schemas import (
     SynthesizeAndVerifyResponse,
     TTSSpeakRequest,
     TTSSpeakResponse,
+    AnnotateSamplesRequest,
     TrainTupiModelRequest,
     TrainTupiModelResponse,
 )
@@ -96,6 +98,18 @@ def create_data_plane_app(
     ground_truth_registry = TupiGroundTruthRegistry()
     phonetic_compiler = TupiPhoneticCompiler()
     phonetic_analyzer = AcousticPhoneticAnalyzer(mode=effective_mode)
+    native_service = NativeSynthesisService(
+        mode=effective_mode,
+        trainer=trainer,
+        model_pool=model_pool,
+        stage1_synthesizer=stage1_synthesizer,
+        stage2_enhancer=stage2_enhancer,
+        bunker_runner=bunker_runner,
+        audio_packager=audio_packager,
+        ground_truth_registry=ground_truth_registry,
+        phonetic_compiler=phonetic_compiler,
+        phonetic_analyzer=phonetic_analyzer,
+    )
 
     def _compile_phonetic_metadata(
         raw_text: str,
@@ -211,120 +225,10 @@ def create_data_plane_app(
         req: SynthesizeAndVerifyRequest,
     ) -> SynthesizeAndVerifyResponse:
         """Single-pass neural TTS synthesis, studio normalization, lossless packaging & 5-Gate Bunker."""
-        if effective_mode in _NEURAL_MODES:
-            _ensure_shared_registry()
-
         try:
-            async with application.state.model_pool.stage1_lock:
-                st1 = await asyncio.to_thread(
-                    application.state.stage1_synthesizer.synthesize_waveform,
-                    req.ipa_phonemes,
-                    req.speaker_id,
-                    req.variant,
-                    req.raw_text,
-                    guarani_bridge_text=req.guarani_bridge_text,
-                    kokoro_ipa_text=req.kokoro_ipa_text,
-                    engine=req.engine,
-                )
+            payload = await native_service.synthesize_and_verify(req)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-        if effective_mode in _NEURAL_MODES:
-            application.state.model_pool.mark_slot_loaded("stage1_engine", True)
-
-        async with application.state.model_pool.stage2_lock:
-            conditioned, _, out_sr = await asyncio.to_thread(
-                application.state.stage2_enhancer.condition_waveform,
-                st1.samples,
-                st1.sample_rate,
-            )
-            packed = await application.state.audio_packager.package_async(
-                conditioned,
-                out_sr,
-                audio_format=req.audio_format,
-                normalize=False,
-            )
-            if effective_mode in _NEURAL_MODES:
-                application.state.model_pool.mark_slot_loaded("stage2_enhancer", True)
-
-        async with application.state.model_pool.bunker_lock:
-            eval_res = await asyncio.to_thread(
-                application.state.bunker_runner.evaluate_detailed,
-                packed.audio_bytes,
-                req.ipa_phonemes,
-                req.speaker_id,
-                req.variant,
-                engine_used=st1.engine_used,
-            )
-            if effective_mode in _NEURAL_MODES:
-                for slot in ("gate2_xlsr", "gate3_dnsmos", "gate4_ecapa", "gate5_silero"):
-                    application.state.model_pool.mark_slot_loaded(slot, True)
-
-        ir, phonetic_meta = await asyncio.to_thread(
-            _compile_phonetic_metadata,
-            req.raw_text,
-            req.variant,
-        )
-        fidelity_summary = await asyncio.to_thread(
-            _evaluate_phonetic_fidelity,
-            packed.audio_bytes,
-            ir,
-            recognized_ipa=eval_res.recognized_ipa,
-            bunker_metrics=eval_res.security_metrics.model_dump(),
-        )
-        diagnostics = {
-            **phonetic_meta,
-            "phonetic_fidelity": fidelity_summary,
-        }
-
-        if not eval_res.approved:
-            resp = SynthesizeAndVerifyResponse(
-                id=req.id,
-                status="REJECTED",
-                failed_gate=eval_res.failed_gate,  # type: ignore[arg-type]
-                failure_reason=eval_res.failure_reason,
-                engine_used=st1.engine_used,
-                recognized_ipa=eval_res.recognized_ipa,
-                sample_rate=packed.sample_rate,
-                audio_format=req.audio_format,
-                duration_sec=packed.duration_sec,
-                audio_b64="",
-                security_metrics=eval_res.security_metrics,
-            )
-            payload = resp.model_dump()
-            payload["security_metrics"]["diagnostics"] = diagnostics
-            payload.update(diagnostics)
-            return JSONResponse(content=payload)
-
-        await asyncio.to_thread(
-            application.state.trainer.record_approved_sample,
-            req.id,
-            req.raw_text,
-            req.guarani_bridge_text or "",
-            req.ipa_phonemes,
-            req.speaker_id,
-            packed.audio_bytes,
-            req.audio_format,
-            packed.sample_rate,
-        )
-
-        audio_b64 = base64.b64encode(packed.audio_bytes).decode("ascii")
-        resp = SynthesizeAndVerifyResponse(
-            id=req.id,
-            status="APPROVED_ALL_5_GATES",
-            failed_gate=None,
-            failure_reason=None,
-            engine_used=st1.engine_used,
-            recognized_ipa=eval_res.recognized_ipa,
-            sample_rate=packed.sample_rate,
-            audio_format=req.audio_format,
-            duration_sec=packed.duration_sec,
-            audio_b64=audio_b64,
-            security_metrics=eval_res.security_metrics,
-        )
-        payload = resp.model_dump()
-        payload["security_metrics"]["diagnostics"] = diagnostics
-        payload.update(diagnostics)
         return JSONResponse(content=payload)
 
     @application.get("/speakers")
@@ -352,7 +256,14 @@ def create_data_plane_app(
                 req,
                 mode=effective_mode,
                 engine_registry=registry,
+                freeze_text_and_duration=req.freeze_text_and_duration,
             )
+
+    @application.post("/annotate_samples")
+    async def annotate_samples(req: AnnotateSamplesRequest) -> dict[str, int]:
+        """Update quality_tier, phoneme_accuracy_pct, and excluded_from_training in manifest.jsonl."""
+        updated = await asyncio.to_thread(application.state.trainer.annotate_samples, req.items)
+        return {"updated": updated, "total": len(req.items)}
 
     @application.get("/train_status")
     async def train_status() -> dict[str, Any]:

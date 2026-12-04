@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import hashlib
+import itertools
 import json
 import logging
 import math
 from pathlib import Path
+import random
 import re
 import time
 from typing import Any, Optional
+import unicodedata
 
 import numpy as np
 
@@ -21,6 +25,166 @@ logger = logging.getLogger(__name__)
 
 _COLAB_ROOT = Path("/content/tupilingo")
 _SAFE_ID_RE = re.compile(r"[^A-Za-z0-9_.-]+")
+
+CRITICAL_PHONEMES = ("ũ", "õ", "ɨ", "ʔ")
+TIER_BASE = {"platinum": 0.9, "gold": 0.7, "silver": 0.4}
+TIER_FLOOR_PCT = {"platinum": 98.0, "gold": 95.0, "silver": 93.2}
+_ANNOTATION_KEYS = ("quality_tier", "phoneme_accuracy_pct", "excluded_from_training")
+
+
+def is_trainable_sample(sample: dict[str, Any]) -> bool:
+    """Return True only for real Navarro anchors or non-excluded platinum/gold/silver samples."""
+    if sample.get("excluded_from_training") is True:
+        return False
+    tier = str(sample.get("quality_tier") or "").strip().lower()
+    if tier == "rejected":
+        return False
+    if str(sample.get("source_type") or "").strip().lower() == "real":
+        return True
+    return tier in TIER_BASE
+
+
+def compute_loss_weight(sample: dict[str, Any]) -> float:
+    """Compute per-sample loss weight from source_type, tier, phoneme accuracy, and critical phonemes."""
+    if str(sample.get("source_type") or "").strip().lower() == "real":
+        return 1.0
+    tier = str(sample.get("quality_tier") or "").strip().lower()
+    base = TIER_BASE.get(tier, 0.0)
+    if base <= 0.0:
+        return 0.0
+    raw_pct = sample.get("phoneme_accuracy_pct")
+    pct = float(raw_pct) if isinstance(raw_pct, (int, float)) else TIER_FLOOR_PCT[tier]
+    weight = base * (pct / 100.0)
+    ipa = str(sample.get("ipa_expected") or sample.get("ipa") or "")
+    if any(ph in ipa for ph in CRITICAL_PHONEMES):
+        weight *= 1.15
+    return min(1.0, max(0.0, weight))
+
+
+def holdout_key(sample: dict[str, Any]) -> str:
+    """Deterministic grouping key so variants of the same word/phrase never split across train/val."""
+    word_id = sample.get("word_id")
+    if word_id is not None and str(word_id).strip():
+        return str(word_id).strip()
+    raw = str(sample.get("text_tupi") or sample.get("text") or sample.get("raw_text") or "")
+    norm = unicodedata.normalize("NFC", raw).strip().lower()
+    return norm.rstrip(".,!?;:")
+
+
+def is_holdout_key(key: str, val_fraction: float) -> bool:
+    """Deterministic SHA-256 bucket check for hold-out validation."""
+    if val_fraction <= 0.0 or not key:
+        return False
+    bucket = int(hashlib.sha256(key.encode("utf-8")).hexdigest(), 16) % 10000
+    return bucket < int(round(val_fraction * 10000))
+
+
+def build_training_pool(
+    samples: list[dict[str, Any]],
+    req: TrainTupiModelRequest,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, int]]:
+    """Filter eligible samples, split deterministic 10% hold-out, and replicate real anchors."""
+    eligible = [s for s in samples if is_trainable_sample(s)]
+    real_keys = {
+        holdout_key(s)
+        for s in eligible
+        if str(s.get("source_type") or "").strip().lower() == "real"
+    }
+
+    val_keys: set[str] = set()
+    for s in eligible:
+        is_real = str(s.get("source_type") or "").strip().lower() == "real"
+        tier = str(s.get("quality_tier") or "").strip().lower()
+        if is_real or tier not in ("platinum", "gold"):
+            continue
+        k = holdout_key(s)
+        if k and k not in real_keys and is_holdout_key(k, req.val_fraction):
+            val_keys.add(k)
+
+    val_items: list[dict[str, Any]] = []
+    train_unique: list[dict[str, Any]] = []
+    for s in eligible:
+        k = holdout_key(s)
+        is_real = str(s.get("source_type") or "").strip().lower() == "real"
+        tier = "real" if is_real else str(s.get("quality_tier") or "").strip().lower()
+        enriched = dict(s)
+        enriched["tier"] = tier
+        enriched["loss_weight"] = compute_loss_weight(s)
+        if k in val_keys:
+            if not is_real and tier in ("platinum", "gold"):
+                val_items.append(enriched)
+        else:
+            train_unique.append(enriched)
+
+    train_unique.sort(key=lambda item: hashlib.sha256(holdout_key(item).encode("utf-8")).hexdigest())
+    if req.max_samples is not None:
+        train_unique = train_unique[: req.max_samples]
+
+    counts = {"real": 0, "platinum": 0, "gold": 0, "silver": 0, "val_holdout": len(val_items)}
+    train_items: list[dict[str, Any]] = []
+    for item in train_unique:
+        t = item["tier"]
+        if t in counts:
+            counts[t] += 1
+        repeat = req.real_repeat if t == "real" else 1
+        for _ in range(repeat):
+            train_items.append(dict(item))
+    counts["train_items_per_epoch"] = len(train_items)
+    return train_items, val_items, counts
+
+
+def shuffled_epoch(items: list[Any], seed: int, epoch: int) -> list[Any]:
+    """Return a deterministically shuffled copy for the given epoch."""
+    copy = list(items)
+    random.Random(seed + epoch).shuffle(copy)
+    return copy
+
+
+def weighted_mean_loss(per_item_loss: Any, weights: Any, torch_mod: Any) -> Any:
+    """Compute weighted mean of per-item losses."""
+    w = weights.to(device=per_item_loss.device, dtype=per_item_loss.dtype)
+    return (per_item_loss * w).sum() / w.sum().clamp_min(1e-8)
+
+
+def build_param_groups(
+    model: Any,
+    req: TrainTupiModelRequest,
+    freeze_text_and_duration: bool,
+) -> list[dict[str, Any]]:
+    """Freeze all params, then build differential-LR AdamW parameter groups."""
+    for param in model.parameters():
+        param.requires_grad_(False)
+
+    groups: list[dict[str, Any]] = []
+    if not freeze_text_and_duration:
+        enc_params = []
+        for name in ("text_encoder", "duration_predictor"):
+            submod = getattr(model, name, None)
+            if submod is not None:
+                for p in submod.parameters():
+                    p.requires_grad_(True)
+                    enc_params.append(p)
+        if enc_params:
+            groups.append({"name": "encoder_duration", "params": enc_params, "lr": req.encoder_lr})
+
+    dec_params = []
+    for name in ("decoder", "flow"):
+        submod = getattr(model, name, None)
+        if submod is not None:
+            for p in submod.parameters():
+                p.requires_grad_(True)
+                dec_params.append(p)
+    if dec_params:
+        groups.append({"name": "decoder_flow", "params": dec_params, "lr": req.decoder_lr})
+
+    if not groups:
+        all_params = []
+        for p in model.parameters():
+            p.requires_grad_(True)
+            all_params.append(p)
+        if all_params:
+            groups.append({"name": "fallback_all", "params": all_params, "lr": req.decoder_lr})
+    return groups
 
 
 def _resample_to_16k(samples: np.ndarray, orig_sr: int, target_sr: int = 16000) -> np.ndarray:
@@ -42,31 +206,32 @@ def _resample_to_16k(samples: np.ndarray, orig_sr: int, target_sr: int = 16000) 
         return np.interp(x_new, x_old, wav).astype(np.float32)
 
 
-def _multires_stft_loss(pred: Any, target: Any, torch_mod: Any) -> Any:
-    """Compute multi-resolution STFT magnitude + log-magnitude L1 loss."""
+def _multires_stft_loss(pred: Any, target: Any, torch_mod: Any, reduction: str = "mean") -> Any:
+    """Compute multi-resolution STFT magnitude + log-magnitude L1 loss (1D or 2D batch)."""
     F = torch_mod.nn.functional
-    pred_1d = pred.reshape(-1)
-    target_1d = target.reshape(-1)
+    is_batch = pred.dim() == 2
+    pred_2d = pred if is_batch else pred.reshape(1, -1)
+    target_2d = target if target.dim() == 2 else target.reshape(1, -1)
 
     min_len = 2048
-    target_len = max(min_len, int(target_1d.shape[0]))
-    if pred_1d.shape[0] < target_len:
-        pred_1d = F.pad(pred_1d, (0, target_len - pred_1d.shape[0]))
+    target_len = max(min_len, int(target_2d.shape[1]))
+    if pred_2d.shape[1] < target_len:
+        pred_2d = F.pad(pred_2d, (0, target_len - pred_2d.shape[1]))
     else:
-        pred_1d = pred_1d[:target_len]
+        pred_2d = pred_2d[:, :target_len]
 
-    if target_1d.shape[0] < target_len:
-        target_1d = F.pad(target_1d, (0, target_len - target_1d.shape[0]))
+    if target_2d.shape[1] < target_len:
+        target_2d = F.pad(target_2d, (0, target_len - target_2d.shape[1]))
     else:
-        target_1d = target_1d[:target_len]
+        target_2d = target_2d[:, :target_len]
 
-    total_loss = pred_1d.new_tensor(0.0)
+    total_loss = pred_2d.new_zeros((pred_2d.shape[0],))
     for n_fft in (512, 1024):
         hop_length = n_fft // 4
         win_length = n_fft
-        window = torch_mod.hann_window(win_length, device=pred_1d.device, dtype=pred_1d.dtype)
+        window = torch_mod.hann_window(win_length, device=pred_2d.device, dtype=pred_2d.dtype)
         pred_stft = torch_mod.stft(
-            pred_1d,
+            pred_2d,
             n_fft=n_fft,
             hop_length=hop_length,
             win_length=win_length,
@@ -74,7 +239,7 @@ def _multires_stft_loss(pred: Any, target: Any, torch_mod: Any) -> Any:
             return_complex=True,
         )
         tgt_stft = torch_mod.stft(
-            target_1d,
+            target_2d,
             n_fft=n_fft,
             hop_length=hop_length,
             win_length=win_length,
@@ -83,10 +248,63 @@ def _multires_stft_loss(pred: Any, target: Any, torch_mod: Any) -> Any:
         )
         pred_mag = torch_mod.abs(pred_stft) + 1e-6
         tgt_mag = torch_mod.abs(tgt_stft) + 1e-6
-        mag_l1 = F.l1_loss(pred_mag, tgt_mag)
-        log_mag_l1 = F.l1_loss(torch_mod.log(pred_mag), torch_mod.log(tgt_mag))
+        mag_l1 = F.l1_loss(pred_mag, tgt_mag, reduction="none").mean(dim=(1, 2))
+        log_mag_l1 = F.l1_loss(torch_mod.log(pred_mag), torch_mod.log(tgt_mag), reduction="none").mean(dim=(1, 2))
         total_loss = total_loss + mag_l1 + log_mag_l1
-    return total_loss / 2.0
+    per_item = total_loss / 2.0
+    if reduction == "none":
+        return per_item
+    return per_item.mean()
+
+
+def _build_anchor_batches(
+    prepared_items: list[tuple[str, Any, bool]],
+    batch_size: int,
+    min_real_ratio: float = 0.35,
+) -> list[list[tuple[str, Any, bool]]]:
+    """Group prepared items into batches enforcing >= min_real_ratio real Navarro anchors when present."""
+    if batch_size <= 0:
+        raise ValueError("batch_size must be positive")
+    if not prepared_items:
+        return []
+
+    real_items = [item for item in prepared_items if item[2]]
+    non_real_items = [item for item in prepared_items if not item[2]]
+
+    if not real_items:
+        return [
+            non_real_items[i : i + batch_size]
+            for i in range(0, len(non_real_items), batch_size)
+        ]
+    if not non_real_items:
+        return [
+            real_items[i : i + batch_size]
+            for i in range(0, len(real_items), batch_size)
+        ]
+
+    min_real_per_batch = min(batch_size, max(1, math.ceil(min_real_ratio * batch_size)))
+    max_non_real_per_batch = max(0, batch_size - min_real_per_batch)
+    real_cycle = itertools.cycle(real_items)
+    used_real = 0
+    batches: list[list[tuple[str, Any, bool]]] = []
+
+    if max_non_real_per_batch == 0:
+        for i in range(0, len(real_items), batch_size):
+            batches.append(real_items[i : i + batch_size])
+        return batches
+
+    for i in range(0, len(non_real_items), max_non_real_per_batch):
+        chunk_non_real = non_real_items[i : i + max_non_real_per_batch]
+        chunk_real = [next(real_cycle) for _ in range(min_real_per_batch)]
+        used_real += len(chunk_real)
+        batches.append(chunk_real + chunk_non_real)
+
+    if used_real < len(real_items):
+        remaining_real = real_items[used_real:]
+        for i in range(0, len(remaining_real), batch_size):
+            batches.append(remaining_real[i : i + batch_size])
+
+    return batches
 
 
 class ColabTupiVITSTrainer:
@@ -169,7 +387,11 @@ class ColabTupiVITSTrainer:
         replaced = False
         for item in existing:
             if item.get("utterance_id") == utterance_id:
-                deduped.append(entry)
+                merged = dict(entry)
+                for key in _ANNOTATION_KEYS:
+                    if key in item:
+                        merged[key] = item[key]
+                deduped.append(merged)
                 replaced = True
             else:
                 deduped.append(item)
@@ -181,21 +403,95 @@ class ColabTupiVITSTrainer:
         return audio_path
 
     def list_samples(self) -> list[dict[str, Any]]:
-        """Return all recorded approved samples from manifest.jsonl."""
-        if not self.manifest_path.is_file():
-            return []
-        samples: list[dict[str, Any]] = []
+        """Return merged deduplicated samples from manifest.jsonl and torchaudio_train.jsonl."""
+        candidate_paths = [self.manifest_path]
+        fallback_manifest = self.dataset_dir / "torchaudio_train.jsonl"
+        if fallback_manifest.is_file():
+            candidate_paths.append(fallback_manifest)
+
+        merged: list[dict[str, Any]] = []
+        seen_keys: set[str] = set()
+        for manifest in candidate_paths:
+            if not manifest.is_file():
+                continue
+            for raw_line in manifest.read_text(encoding="utf-8").splitlines():
+                line = raw_line.strip()
+                if not line:
+                    continue
+                try:
+                    parsed = json.loads(line)
+                    if not isinstance(parsed, dict):
+                        continue
+                except Exception:
+                    continue
+                dedup_key = str(parsed.get("utterance_id") or parsed.get("audio_path") or "").strip()
+                if dedup_key and dedup_key in seen_keys:
+                    continue
+                if dedup_key:
+                    seen_keys.add(dedup_key)
+                merged.append(parsed)
+        return merged
+
+    def annotate_samples(self, items: list[Any]) -> int:
+        """Upsert quality_tier, phoneme_accuracy_pct, and excluded_from_training in manifest.jsonl."""
+        by_id: dict[str, dict[str, Any]] = {}
+        for item in items:
+            data = item.model_dump() if hasattr(item, "model_dump") else dict(item)
+            uid = str(data.get("utterance_id") or "").strip()
+            if uid:
+                by_id[uid] = data
+        if not by_id or not self.manifest_path.is_file():
+            return 0
+
+        updated = 0
+        out_rows: list[dict[str, Any]] = []
         for raw_line in self.manifest_path.read_text(encoding="utf-8").splitlines():
             line = raw_line.strip()
             if not line:
                 continue
             try:
-                parsed = json.loads(line)
-                if isinstance(parsed, dict):
-                    samples.append(parsed)
+                row = json.loads(line)
             except Exception:
                 continue
-        return samples
+            if not isinstance(row, dict):
+                continue
+            uid = str(row.get("utterance_id") or "").strip()
+            if uid in by_id:
+                ann = by_id[uid]
+                row["quality_tier"] = ann["quality_tier"]
+                if ann.get("phoneme_accuracy_pct") is not None:
+                    row["phoneme_accuracy_pct"] = ann["phoneme_accuracy_pct"]
+                row["excluded_from_training"] = bool(ann.get("excluded_from_training", False))
+                updated += 1
+            out_rows.append(row)
+
+        lines = [json.dumps(r, ensure_ascii=False) for r in out_rows]
+        self.manifest_path.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
+        return updated
+
+    def _resolve_sample_audio_path(self, item: dict[str, Any]) -> Optional[Path]:
+        """Resolve an approved sample's audio file across absolute, relative, or pre-seeded paths."""
+        raw_path = str(item.get("audio_path") or item.get("audio_filepath") or "").strip()
+        if not raw_path:
+            return None
+        direct = Path(raw_path)
+        if direct.is_file():
+            return direct
+        rel_candidate = self.dataset_dir / raw_path
+        if rel_candidate.is_file():
+            return rel_candidate
+        filename = Path(raw_path.replace("\\", "/")).name
+        if not filename:
+            return None
+        for base in (
+            self.audio_dir,
+            self.dataset_dir / "real" / "navarro",
+            self.dataset_dir / "augmented" / "navarro",
+        ):
+            cand = base / filename
+            if cand.is_file():
+                return cand
+        return None
 
     def get_status(self) -> dict[str, Any]:
         """Return trainer state, sample count, checkpoint metadata, and active device."""
@@ -217,19 +513,26 @@ class ColabTupiVITSTrainer:
         req: TrainTupiModelRequest,
         mode: str = "REAL",
         engine_registry: Any = None,
+        freeze_text_and_duration: Optional[bool] = None,
     ) -> TrainTupiModelResponse:
         """Run mock or real GPU VITS fine-tuning over recorded approved samples."""
         t0 = time.perf_counter()
+        freeze = req.freeze_text_and_duration if freeze_text_and_duration is None else freeze_text_and_duration
         samples = self.list_samples()
         device_name = self._detect_device()
 
-        if len(samples) < req.min_samples:
+        train_items, val_items, tier_counts = build_training_pool(samples, req)
+        if len(train_items) < req.min_samples:
             resp = TrainTupiModelResponse(
                 status="skipped",
                 samples_used=0,
                 epochs_completed=0,
                 initial_loss=None,
                 final_loss=None,
+                train_loss=None,
+                val_loss=None,
+                val_samples=len(val_items),
+                tier_counts=tier_counts,
                 checkpoint_path=None,
                 device=device_name,
                 elapsed_sec=round(time.perf_counter() - t0, 4),
@@ -238,20 +541,26 @@ class ColabTupiVITSTrainer:
             self._last_run = resp.model_dump()
             return resp
 
-        selected = samples[: req.max_samples]
         ckpt_path = self.checkpoints_dir / req.checkpoint_name
         self.checkpoints_dir.mkdir(parents=True, exist_ok=True)
 
         if mode in ("TEST_MOCK", "LAB_SYNTH"):
             initial_loss = 1.25
             final_loss = round(1.25 * (0.7 ** req.epochs), 4)
+            val_loss = round(final_loss * 1.05, 4) if val_items else None
             meta = {
                 "mode": mode,
-                "samples_used": len(selected),
+                "samples_used": len(train_items),
+                "val_samples": len(val_items),
+                "tier_counts": tier_counts,
                 "epochs": req.epochs,
-                "learning_rate": req.learning_rate,
+                "encoder_lr": req.encoder_lr,
+                "decoder_lr": req.decoder_lr,
+                "freeze_text_and_duration": freeze,
                 "initial_loss": initial_loss,
                 "final_loss": final_loss,
+                "train_loss": final_loss,
+                "val_loss": val_loss,
                 "created_at": datetime.now(timezone.utc).isoformat(),
             }
             payload = {"state_dict": {}, "meta": meta}
@@ -266,10 +575,14 @@ class ColabTupiVITSTrainer:
             self._checkpoint_loaded = True
             resp = TrainTupiModelResponse(
                 status="completed",
-                samples_used=len(selected),
+                samples_used=len(train_items),
                 epochs_completed=req.epochs,
                 initial_loss=initial_loss,
                 final_loss=final_loss,
+                train_loss=final_loss,
+                val_loss=val_loss,
+                val_samples=len(val_items),
+                tier_counts=tier_counts,
                 checkpoint_path=str(ckpt_path),
                 device="cpu",
                 elapsed_sec=round(time.perf_counter() - t0, 4),
@@ -305,19 +618,37 @@ class ColabTupiVITSTrainer:
             model = model.to(device)
 
         # Decode and prepare 16 kHz mono float32 waveforms
-        prepared: list[tuple[str, torch.Tensor]] = []
-        for item in selected:
-            audio_file = Path(str(item.get("audio_path", "")))
-            if not audio_file.is_file():
-                continue
-            decoded = decode_audio_bytes(audio_file.read_bytes())
-            wav_16k = _resample_to_16k(decoded.samples, decoded.sample_rate, target_sr=16000)
-            if wav_16k.size == 0:
-                continue
-            text_input = str(item.get("guarani_bridge") or item.get("text_tupi") or "").strip()
-            if not text_input:
-                continue
-            prepared.append((text_input, torch.from_numpy(wav_16k).float()))
+        g2p_fallback = None
+
+        def _prepare_items(items_list: list[dict[str, Any]]) -> list[tuple[str, torch.Tensor, bool, float]]:
+            nonlocal g2p_fallback
+            out: list[tuple[str, torch.Tensor, bool, float]] = []
+            for item in items_list:
+                audio_file = self._resolve_sample_audio_path(item)
+                if audio_file is None:
+                    continue
+                decoded = decode_audio_bytes(audio_file.read_bytes())
+                wav_16k = _resample_to_16k(decoded.samples, decoded.sample_rate, target_sr=16000)
+                if wav_16k.size == 0:
+                    continue
+                text_input = str(item.get("guarani_bridge") or "").strip()
+                if not text_input:
+                    raw_tupi = str(item.get("text_tupi") or item.get("text") or "").strip()
+                    if raw_tupi:
+                        if g2p_fallback is None:
+                            from voice_pipeline.control_plane.g2p.fst_compiler import TupiG2PCompiler
+
+                            g2p_fallback = TupiG2PCompiler()
+                        text_input = g2p_fallback.to_guarani_bridge(raw_tupi, "TUPI_CLASSICO") or raw_tupi
+                if not text_input:
+                    continue
+                is_real = str(item.get("source_type", "")).lower() == "real"
+                weight = float(item.get("loss_weight", 1.0))
+                out.append((text_input, torch.from_numpy(wav_16k).float(), is_real, weight))
+            return out
+
+        prepared = _prepare_items(train_items)
+        prepared_val = _prepare_items(val_items)
 
         if len(prepared) < req.min_samples:
             resp = TrainTupiModelResponse(
@@ -326,6 +657,10 @@ class ColabTupiVITSTrainer:
                 epochs_completed=0,
                 initial_loss=None,
                 final_loss=None,
+                train_loss=None,
+                val_loss=None,
+                val_samples=len(prepared_val),
+                tier_counts=tier_counts,
                 checkpoint_path=None,
                 device=str(device),
                 elapsed_sec=round(time.perf_counter() - t0, 4),
@@ -334,65 +669,88 @@ class ColabTupiVITSTrainer:
             self._last_run = resp.model_dump()
             return resp
 
-        # Freeze all parameters first, then unfreeze decoder, flow, text_encoder
-        for param in model.parameters():
-            param.requires_grad_(False)
-
-        trainable_params: list[torch.nn.Parameter] = []
-        for module_name in ("decoder", "flow", "text_encoder"):
-            submod = getattr(model, module_name, None)
-            if submod is not None:
-                for param in submod.parameters():
-                    param.requires_grad_(True)
-                    trainable_params.append(param)
-
-        if not trainable_params:
-            for param in model.parameters():
-                param.requires_grad_(True)
-                trainable_params.append(param)
-
-        optimizer = torch.optim.AdamW(trainable_params, lr=req.learning_rate)
+        param_groups = build_param_groups(model, req, freeze)
+        trainable_params = [p for g in param_groups for p in g["params"]]
+        optimizer = torch.optim.AdamW(param_groups)
         model.train()
 
         initial_loss: Optional[float] = None
         final_loss: Optional[float] = None
+        val_loss: Optional[float] = None
         epochs_completed = 0
+        grad_accum = max(1, req.grad_accum_steps)
 
         try:
-            for _epoch in range(req.epochs):
+            for epoch_idx in range(req.epochs):
+                epoch_items = shuffled_epoch(prepared, req.shuffle_seed, epoch_idx)
+                batches = [
+                    epoch_items[i : i + req.batch_size]
+                    for i in range(0, len(epoch_items), req.batch_size)
+                ]
                 epoch_losses: list[float] = []
-                for start in range(0, len(prepared), req.batch_size):
-                    batch = prepared[start : start + req.batch_size]
-                    optimizer.zero_grad(set_to_none=True)
-                    batch_loss = None
-                    valid_items = 0
-
-                    for text_input, target_wav in batch:
+                optimizer.zero_grad(set_to_none=True)
+                for b_idx, batch in enumerate(batches):
+                    preds: list[torch.Tensor] = []
+                    tgts: list[torch.Tensor] = []
+                    weights_list: list[float] = []
+                    for text_input, target_wav, _is_real, weight in batch:
                         inputs = tokenizer(text_input, return_tensors="pt")
                         inputs = {k: v.to(device) for k, v in inputs.items()}
-                        # Always run VITS HiFi-GAN forward in stable FP32 to avoid FP16 overflow/grad drop
                         outputs = model(**inputs)
                         pred_wav = outputs.waveform.squeeze(0).float()
                         tgt_wav = target_wav.to(device=device, dtype=torch.float32)
-                        item_loss = _multires_stft_loss(pred_wav, tgt_wav, torch)
-                        if item_loss.requires_grad and torch.isfinite(item_loss):
-                            batch_loss = item_loss if batch_loss is None else (batch_loss + item_loss)
-                            valid_items += 1
+                        if getattr(pred_wav, "requires_grad", True):
+                            preds.append(pred_wav)
+                            tgts.append(tgt_wav)
+                            weights_list.append(weight)
 
-                    if batch_loss is not None and valid_items > 0:
-                        loss = batch_loss / float(valid_items)
-                        if loss.requires_grad and torch.isfinite(loss):
-                            loss.backward()
-                            torch.nn.utils.clip_grad_norm_(trainable_params, 1.0)
-                            optimizer.step()
-                            loss_val = float(loss.detach().cpu().item())
-                            epoch_losses.append(loss_val)
-                            if initial_loss is None:
-                                initial_loss = round(loss_val, 6)
+                    if not preds:
+                        continue
+                    if hasattr(torch, "stack") and hasattr(preds[0], "shape"):
+                        max_len = max(max(p.shape[0] for p in preds), max(t.shape[0] for t in tgts), 2048)
+                        pred_batch = torch.stack([torch.nn.functional.pad(p, (0, max_len - p.shape[0])) for p in preds])
+                        tgt_batch = torch.stack([torch.nn.functional.pad(t, (0, max_len - t.shape[0])) for t in tgts])
+                        per_item = _multires_stft_loss(pred_batch, tgt_batch, torch, reduction="none")
+                        w_tensor = torch.tensor(weights_list, device=device, dtype=per_item.dtype)
+                        finite_mask = torch.isfinite(per_item)
+                        if finite_mask.any():
+                            loss = weighted_mean_loss(per_item[finite_mask], w_tensor[finite_mask], torch)
+                        else:
+                            loss = None
+                    else:
+                        loss = _multires_stft_loss(preds[0], tgts[0], torch)
+                    if loss is not None and getattr(loss, "requires_grad", True) and torch.isfinite(loss):
+                        (loss / float(grad_accum)).backward()
+                        loss_val = float(loss.detach().cpu().item())
+                        epoch_losses.append(loss_val)
+                        if initial_loss is None:
+                            initial_loss = round(loss_val, 6)
+
+                    is_step_boundary = ((b_idx + 1) % grad_accum == 0) or (b_idx + 1 == len(batches))
+                    if is_step_boundary and epoch_losses:
+                        torch.nn.utils.clip_grad_norm_(trainable_params, 1.0)
+                        optimizer.step()
+                        optimizer.zero_grad(set_to_none=True)
 
                 if epoch_losses:
                     final_loss = round(sum(epoch_losses) / len(epoch_losses), 6)
                 epochs_completed += 1
+
+            if prepared_val:
+                model.eval()
+                val_losses: list[float] = []
+                with torch.no_grad():
+                    for text_input, target_wav, _is_real, _weight in prepared_val:
+                        inputs = tokenizer(text_input, return_tensors="pt")
+                        inputs = {k: v.to(device) for k, v in inputs.items()}
+                        outputs = model(**inputs)
+                        pred_wav = outputs.waveform.squeeze(0).float()
+                        tgt_wav = target_wav.to(device=device, dtype=torch.float32)
+                        v_loss = _multires_stft_loss(pred_wav, tgt_wav, torch, reduction="mean")
+                        if torch.isfinite(v_loss):
+                            val_losses.append(float(v_loss.detach().cpu().item()))
+                if val_losses:
+                    val_loss = round(sum(val_losses) / len(val_losses), 6)
         finally:
             model.eval()
             for param in model.parameters():
@@ -404,11 +762,17 @@ class ColabTupiVITSTrainer:
             "meta": {
                 "mode": mode,
                 "samples_used": len(prepared),
+                "val_samples": len(prepared_val),
+                "tier_counts": tier_counts,
                 "epochs_completed": epochs_completed,
-                "learning_rate": req.learning_rate,
+                "encoder_lr": req.encoder_lr,
+                "decoder_lr": req.decoder_lr,
+                "freeze_text_and_duration": freeze,
                 "precision": fp_note,
                 "initial_loss": initial_loss,
                 "final_loss": final_loss,
+                "train_loss": final_loss,
+                "val_loss": val_loss,
                 "created_at": datetime.now(timezone.utc).isoformat(),
             },
         }
@@ -438,6 +802,10 @@ class ColabTupiVITSTrainer:
             epochs_completed=epochs_completed,
             initial_loss=initial_loss,
             final_loss=final_loss,
+            train_loss=final_loss,
+            val_loss=val_loss,
+            val_samples=len(prepared_val),
+            tier_counts=tier_counts,
             checkpoint_path=str(ckpt_path),
             device=str(device),
             elapsed_sec=round(time.perf_counter() - t0, 4),
