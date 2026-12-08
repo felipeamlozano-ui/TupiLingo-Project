@@ -152,15 +152,29 @@ def clean_studio_waveform(
     return np.clip(arr, -0.99, 0.99).astype(np.float32)
 
 
+_NASAL_VOWEL_MARKERS = ("ã", "ẽ", "ĩ", "õ", "ũ", "ɨ̃", "\u0303")
+
+
+def has_tupi_landmark_targets(ipa_expected: str = "") -> bool:
+    """Return True when IPA contains Tupi glottal stop (/ʔ/), central vowel (/ɨ/), or nasal vowels."""
+    if not ipa_expected:
+        return False
+    return (
+        "ʔ" in ipa_expected
+        or "ɨ" in ipa_expected
+        or any(marker in ipa_expected for marker in _NASAL_VOWEL_MARKERS)
+    )
+
+
 def sculpt_tupi_landmarks(
     source_audio: np.ndarray,
     converted_audio: np.ndarray,
     sample_rate: int,
     ipa_expected: str = "",
 ) -> np.ndarray:
-    """Preserve Tupi glottal stops (/ʔ/) and central vowel (/ɨ/) formant cues after neural synthesis/VC."""
+    """Preserve Tupi glottal stops (/ʔ/), central vowel (/ɨ/), and nasal vowel cues tuned to Navarro."""
     out = np.asarray(converted_audio, dtype=np.float32).reshape(-1)
-    if out.size == 0 or not ipa_expected or ("ʔ" not in ipa_expected and "ɨ" not in ipa_expected):
+    if out.size == 0 or not has_tupi_landmark_targets(ipa_expected):
         return out
 
     sr = int(sample_rate)
@@ -193,16 +207,17 @@ def sculpt_tupi_landmarks(
                 active_frames = np.flatnonzero(rms >= active_thresh)
                 if active_frames.size > 0:
                     active_median_rms = float(np.median(rms[active_frames]))
-                    valley_thresh = 0.18 * active_median_rms
+                    valley_thresh = 0.10 * active_median_rms
                     first_active = int(active_frames[0])
                     last_active = int(active_frames[-1])
 
                     min_frames = max(1, int(round(0.020 / 0.0025)))
                     max_frames = max(min_frames, int(round(0.095 / 0.0025)))
                     ramp_samples = max(1, int(round(0.004 * sr)))
-                    floor = 0.06
+                    floor = 0.28
                     mask = np.ones(work.size, dtype=np.float64)
 
+                    valleys: list[tuple[float, int, int]] = []
                     i = first_active + 1
                     while i < last_active:
                         if rms[i] < valley_thresh:
@@ -213,23 +228,29 @@ def sculpt_tupi_landmarks(
                             if min_frames <= run_len <= max_frames:
                                 s_start = max(0, i * hop)
                                 s_end = min(work.size, j * hop + win // 2)
-                                seg_len = s_end - s_start
-                                if seg_len > 2:
-                                    r = min(ramp_samples, seg_len // 2)
-                                    seg_mask = np.full(seg_len, floor, dtype=np.float64)
-                                    if r > 0:
-                                        down = floor + (1.0 - floor) * 0.5 * (
-                                            1.0 + np.cos(np.linspace(0.0, np.pi, r, dtype=np.float64))
-                                        )
-                                        up = floor + (1.0 - floor) * 0.5 * (
-                                            1.0 - np.cos(np.linspace(0.0, np.pi, r, dtype=np.float64))
-                                        )
-                                        seg_mask[:r] = down
-                                        seg_mask[-r:] = up
-                                    mask[s_start:s_end] = np.minimum(mask[s_start:s_end], seg_mask)
+                                if (s_end - s_start) > 2:
+                                    min_val_rms = float(np.min(rms[i:j]))
+                                    valleys.append((min_val_rms, s_start, s_end))
                             i = j
                         else:
                             i += 1
+
+                    max_glottals = max(0, ipa_expected.count("ʔ"))
+                    valleys.sort(key=lambda v: v[0])
+                    for _, s_start, s_end in valleys[:max_glottals]:
+                        seg_len = s_end - s_start
+                        r = min(ramp_samples, seg_len // 2)
+                        seg_mask = np.full(seg_len, floor, dtype=np.float64)
+                        if r > 0:
+                            down = floor + (1.0 - floor) * 0.5 * (
+                                1.0 + np.cos(np.linspace(0.0, np.pi, r, dtype=np.float64))
+                            )
+                            up = floor + (1.0 - floor) * 0.5 * (
+                                1.0 - np.cos(np.linspace(0.0, np.pi, r, dtype=np.float64))
+                            )
+                            seg_mask[:r] = down
+                            seg_mask[-r:] = up
+                        mask[s_start:s_end] = np.minimum(mask[s_start:s_end], seg_mask)
 
                     work *= mask
 
@@ -241,6 +262,15 @@ def sculpt_tupi_landmarks(
             sos = signal.butter(2, [low, high], btype="bandpass", output="sos")
             band_signal = signal.sosfiltfilt(sos, work)
             work = work + 0.25 * band_signal
+
+    if any(marker in ipa_expected for marker in _NASAL_VOWEL_MARKERS) and sr > 4000 and work.size > 15:
+        nyq = 0.5 * sr
+        nasal_low = 260.0 / nyq
+        nasal_high = min(0.95, 440.0 / nyq)
+        if 0.0 < nasal_low < nasal_high < 1.0:
+            sos_nasal = signal.butter(2, [nasal_low, nasal_high], btype="bandpass", output="sos")
+            nasal_band = signal.sosfiltfilt(sos_nasal, work)
+            work = work + 0.18 * nasal_band
 
     work = np.nan_to_num(work, nan=0.0, posinf=0.0, neginf=0.0)
     peak = float(np.max(np.abs(work))) if work.size > 0 else 0.0
