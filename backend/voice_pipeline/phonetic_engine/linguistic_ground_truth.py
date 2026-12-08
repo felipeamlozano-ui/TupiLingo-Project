@@ -23,16 +23,28 @@ from voice_pipeline.control_plane.g2p.fst_compiler import TupiG2PCompiler
 from voice_pipeline.control_plane.g2p.phoneme_inventory import (
     ALL_PHONEME_SPECS,
     CLASSICAL_TUPI_INVENTORY,
-    TUPI_EXCLUSIVE_PHONEMES,
     PhonemeSpec,
-    tokenize_ipa,
+)
+from voice_pipeline.phonetic_engine.phonology.ground_truth import (
+    HISTORICAL_STAGE,
+    get_navarro_entry,
+)
+from voice_pipeline.phonetic_engine.phonology.rules import (
+    ALLOPHONE_RULES as _PHONOLOGY_ALLOPHONE_RULES,
+    NASAL_VOWELS as _PHONOLOGY_NASAL_VOWELS,
+    PHONEME_ARTICULATORY_SPECS as _PHONOLOGY_SPECS,
+    PRENASALIZED_STOPS as _PHONOLOGY_PRENASALIZED_STOPS,
+    TUPI_EXCLUSIVE_PHONEMES,
+    VOWEL_PHONEMES as _PHONOLOGY_VOWEL_PHONEMES,
+    normalize_tupi_nfc,
+    split_tupi_ipa_syllables,
+    syllable_cv_pattern,
+    tokenize_tupi_ipa,
 )
 
-_VOWEL_PHONEMES: frozenset[str] = frozenset(
-    {"a", "e", "i", "o", "u", "ɨ", "ã", "ẽ", "ĩ", "õ", "ũ", "ɨ̃"}
-)
-_NASAL_VOWELS: frozenset[str] = frozenset({"ã", "ẽ", "ĩ", "õ", "ũ", "ɨ̃"})
-_PRENASALIZED_STOPS: frozenset[str] = frozenset({"ᵐb", "ⁿd", "ᵑɡ", "ᵑg"})
+_VOWEL_PHONEMES: frozenset[str] = _PHONOLOGY_VOWEL_PHONEMES
+_NASAL_VOWELS: frozenset[str] = _PHONOLOGY_NASAL_VOWELS
+_PRENASALIZED_STOPS: frozenset[str] = _PHONOLOGY_PRENASALIZED_STOPS
 
 _DEFAULT_NAVARRO_PATH = (
     Path(__file__).resolve().parents[2] / "pedagogico" / "filologia" / "candidatos_navarro.json"
@@ -53,23 +65,7 @@ _VOWEL_ARTICULATION_META: dict[str, dict[str, Any]] = {
     "ɨ̃": {"altura": "fechada", "anterioridade": "central", "arredondamento": False},
 }
 
-_ALLOPHONE_RULES: dict[str, list[str]] = {
-    "β": ["[β] (fricativa bilabial intervocálica, Anchieta 1595)", "[b] (oclusiva após pausa)", "[βʷ] (antes de /o, u/)"],
-    "s": ["[s̪] (sibilante dental-laminal histórica)", "[s] (alveolar surda)"],
-    "ʃ": ["[ʃ] (fricativa pós-alveolar surda)", "[tʃ] (africada em variação inicial rara, Anchieta 1595)"],
-    "ɾ": ["[ɾ] (tepe alveolar oral)", "[r̃] (tepe nasalizado em sílaba nasal)"],
-    "r̃": ["[r̃] (tepe alveolar nasalizado por harmonia tautosilábica, Rodrigues 1958)"],
-    "j": ["[j] (aproximante palatal oral)", "[ʝ] (fricativa palatal leve em ataque forte)", "[j̃] (em contexto nasal)"],
-    "j̃": ["[j̃] (aproximante palatal nasalizada por harmonia regressiva)"],
-    "w": ["[w] (aproximante labiovelar oral)", "[w̃] (em contexto nasal)"],
-    "w̃": ["[w̃] (aproximante labiovelar nasalizada por harmonia regressiva)"],
-    "ᵐb": ["[ᵐb] (oclusiva bilabial pré-nasalizada)", "[m] (assimilação plena em contexto nasal)"],
-    "ⁿd": ["[ⁿd] (oclusiva alveolar pré-nasalizada)", "[n] (assimilação plena em contexto nasal)"],
-    "ᵑɡ": ["[ᵑɡ] (oclusiva velar pré-nasalizada)", "[ŋ] (assimilação plena em contexto nasal)"],
-    "ʔ": ["[ʔ] (oclusão glotal surda intervocálica/hiato, Rodrigues 1958)"],
-    "ɨ": ["[ɨ] (vogal central fechada não-arredondada, Anchieta 1595 / Navarro 2013)"],
-    "ɨ̃": ["[ɨ̃] (vogal central fechada nasal)"],
-}
+_ALLOPHONE_RULES: dict[str, list[str]] = _PHONOLOGY_ALLOPHONE_RULES
 
 
 class TupiLexicalRecord(BaseModel):
@@ -88,6 +84,7 @@ class TupiLexicalRecord(BaseModel):
     estrutura_silabica: list[str]
     acentuacao_prosodia: dict[str, Any]
     variante_convencao: str = "TUPI_ANTIGO_CLASSICO"
+    historical_stage: str = HISTORICAL_STAGE
     fonte_bibliografica: str
     nivel_confianca: float = Field(ge=0.0, le=1.0)
     interpretacoes_alternativas: list[dict[str, str]] = Field(default_factory=list)
@@ -106,37 +103,12 @@ def _normalize_lookup_key(text: str) -> str:
 
 
 def _split_ipa_syllables(ipa_word: str) -> list[list[str]]:
-    """Segmenta uma palavra IPA em sílabas fonológicas respeitando ataques e hiatos."""
-    tokens = tokenize_ipa(ipa_word)
-    if not tokens:
-        return []
-    vowel_indices = [i for i, tok in enumerate(tokens) if tok in _VOWEL_PHONEMES]
-    if not vowel_indices:
-        return [tokens]
-
-    syllables: list[list[str]] = []
-    cursor = 0
-    for v_pos, v_idx in enumerate(vowel_indices):
-        onset_start = v_idx - 1 if (v_idx > cursor and tokens[v_idx - 1] not in _VOWEL_PHONEMES) else v_idx
-        if onset_start > cursor and syllables:
-            syllables[-1].extend(tokens[cursor:onset_start])
-            cursor = onset_start
-        coda_end = len(tokens) if (v_pos + 1 == len(vowel_indices)) else v_idx + 1
-        syllables.append(tokens[cursor:coda_end])
-        cursor = coda_end
-    return syllables
+    """Segmenta uma palavra IPA em sílabas fonológicas respeitando ataques, semivogais e hiatos."""
+    return split_tupi_ipa_syllables(ipa_word)
 
 
 def _syllable_cv_pattern(syl_tokens: list[str]) -> str:
-    pattern: list[str] = []
-    for tok in syl_tokens:
-        if tok in _VOWEL_PHONEMES:
-            pattern.append("V")
-        elif tok == "ʔ":
-            pattern.append("ʔ")
-        else:
-            pattern.append("C")
-    return "".join(pattern)
+    return syllable_cv_pattern(syl_tokens)
 
 
 def _split_orthographic_syllables(grafia: str, ipa_syllables: list[list[str]]) -> list[str]:
@@ -265,12 +237,22 @@ class TupiGroundTruthRegistry:
         variante_convencao: str = "TUPI_ANTIGO_CLASSICO",
     ) -> TupiLexicalRecord:
         """Analisa deterministicamente uma palavra em Tupi Antigo e constrói todos os campos."""
-        norm_grafia = unicodedata.normalize("NFC", (grafia or "").strip())
+        norm_grafia = normalize_tupi_nfc(grafia)
         if not norm_grafia:
             raise ValueError("Grafia vazia não pode ser analisada.")
 
-        ipa_canonica = self._compiler.grapheme_to_ipa(norm_grafia, "TUPI_CLASSICO")
-        fonemas = tokenize_ipa(ipa_canonica)
+        nav_entry = get_navarro_entry(norm_grafia)
+        if nav_entry is not None:
+            ipa_canonica = nav_entry.ipa
+            if not significado:
+                significado = nav_entry.meaning_pt
+            if fonte == "Navarro (2013) / Rodrigues (1958)":
+                fonte = nav_entry.reference_provenance
+            variante_convencao = nav_entry.linguistic_variant
+        else:
+            ipa_canonica = self._compiler.grapheme_to_ipa(norm_grafia, "TUPI_CLASSICO")
+
+        fonemas = tokenize_tupi_ipa(ipa_canonica)
 
         words = [w for w in re.split(r"\s+", norm_grafia) if w]
         ipa_words = [w for w in ipa_canonica.strip("/").split() if w]
@@ -283,13 +265,15 @@ class TupiGroundTruthRegistry:
             # Detecta sílaba tônica pela marca ˈ na palavra IPA
             parts_by_stress = w_ipa.split("ˈ")
             if len(parts_by_stress) > 1:
-                pre_tokens = tokenize_ipa(parts_by_stress[0])
+                pre_tokens = tokenize_tupi_ipa(parts_by_stress[0])
                 pre_vowels = sum(1 for t in pre_tokens if t in _VOWEL_PHONEMES)
                 stressed_syllable_index = syl_offset + min(pre_vowels, max(0, len(w_syls) - 1))
             else:
                 stressed_syllable_index = syl_offset + max(0, len(w_syls) - 1)
             ipa_syllables.extend(w_syls)
             syl_offset += len(w_syls)
+        if nav_entry is not None:
+            stressed_syllable_index = nav_entry.stressed_syllable_index
 
         segmentacao_silabica = _split_orthographic_syllables(norm_grafia, ipa_syllables)
         estrutura_silabica = [_syllable_cv_pattern(s) for s in ipa_syllables]
@@ -305,6 +289,7 @@ class TupiGroundTruthRegistry:
                     alofones_set.append(alo)
 
             spec: PhonemeSpec | None = CLASSICAL_TUPI_INVENTORY.get(tok) or ALL_PHONEME_SPECS.get(tok)
+            p_spec = _PHONOLOGY_SPECS.get(tok)
             if tok in _VOWEL_PHONEMES:
                 meta = _VOWEL_ARTICULATION_META.get(
                     tok, {"altura": "media", "anterioridade": "central", "arredondamento": False}
@@ -316,27 +301,43 @@ class TupiGroundTruthRegistry:
                         "anterioridade": meta["anterioridade"],
                         "arredondamento": meta["arredondamento"],
                         "nasal": tok in _NASAL_VOWELS,
-                        "f1_hz": spec.f1_hz if spec else 450.0,
-                        "f2_hz": spec.f2_hz if spec else 1450.0,
-                        "f3_hz": spec.f3_hz if spec else 2400.0,
-                        "duracao_ms": spec.duration_ms if spec else 92.0,
+                        "f1_hz": spec.f1_hz if spec else (p_spec.f1_hz if p_spec else 450.0),
+                        "f2_hz": spec.f2_hz if spec else (p_spec.f2_hz if p_spec else 1450.0),
+                        "f3_hz": spec.f3_hz if spec else (p_spec.f3_hz if p_spec else 2400.0),
+                        "duracao_ms": spec.duration_ms if spec else (p_spec.duration_ms if p_spec else 92.0),
                         "exclusivo_tupi": tok in TUPI_EXCLUSIVE_PHONEMES,
                     }
                 )
             else:
-                art_parts = (spec.articulation if spec else "unspecified consonant").split()
-                poa = art_parts[1] if len(art_parts) >= 2 else "unspecified"
-                moa = spec.category if spec else "consonant"
+                if spec is not None:
+                    art_parts = spec.articulation.split()
+                    poa = art_parts[1] if len(art_parts) >= 2 else "unspecified"
+                    moa = spec.category
+                    voiced = spec.voiced
+                    nasal = spec.nasal
+                    dur_ms = spec.duration_ms
+                elif p_spec is not None:
+                    poa = p_spec.poa
+                    moa = p_spec.moa
+                    voiced = p_spec.voiced
+                    nasal = p_spec.nasal
+                    dur_ms = p_spec.duration_ms
+                else:
+                    poa = "unspecified"
+                    moa = "consonant"
+                    voiced = False
+                    nasal = False
+                    dur_ms = 82.0
                 caracteristicas_consonantais.append(
                     {
                         "fonema": tok,
                         "modo_articulacao": moa,
                         "ponto_articulacao": poa,
-                        "vozeado": spec.voiced if spec else False,
-                        "nasal": spec.nasal if spec else False,
+                        "vozeado": voiced,
+                        "nasal": nasal,
                         "exclusivo_tupi": tok in TUPI_EXCLUSIVE_PHONEMES,
                         "alofones": _ALLOPHONE_RULES.get(tok, [f"[{tok}]"]),
-                        "duracao_ms": spec.duration_ms if spec else 82.0,
+                        "duracao_ms": dur_ms,
                     }
                 )
 
