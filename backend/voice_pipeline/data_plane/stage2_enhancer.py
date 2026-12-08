@@ -54,12 +54,34 @@ class Stage2AcousticEnhancer:
                 arr, target_sr // common, int(orig_sample_rate) // common
             ).astype(np.float64)
 
+        if arr.size > 32:
+            from scipy.signal import butter, sosfiltfilt
+
+            sos = butter(4, 70.0 / (target_sr / 2.0), btype="highpass", output="sos")
+            arr = sosfiltfilt(sos, arr)
+
+        if arr.size > 4:
+            diff = np.abs(np.diff(arr))
+            sigma = float(np.std(diff))
+            if sigma > 1e-6:
+                spikes = np.where(diff > 6.0 * sigma)[0]
+                for idx in spikes:
+                    pos = int(idx) + 1
+                    if 0 < pos < arr.size - 1:
+                        arr[pos] = 0.5 * (arr[pos - 1] + arr[pos + 1])
+
+        fade_n = min(int(0.010 * target_sr), arr.size // 4)
+        if fade_n > 1:
+            ramp = np.linspace(0.0, 1.0, fade_n, dtype=np.float64)
+            arr[:fade_n] *= ramp
+            arr[-fade_n:] *= ramp[::-1]
+
         conditioned, lufs = normalize_studio_audio(
             arr,
             target_sr,
             target_lufs=settings.target_lufs,
             pad_ms=settings.studio_pad_ms,
-            peak_limit=0.98,
+            peak_limit=0.891,
             trim_excess_silence=True,
         )
         return conditioned, lufs, target_sr

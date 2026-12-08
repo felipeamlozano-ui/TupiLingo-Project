@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import threading
 import time
 from pathlib import Path
@@ -15,6 +16,7 @@ from voice_pipeline.control_plane.g2p.fst_compiler import TupiG2PCompiler
 from voice_pipeline.data_plane.node2_engines.base import (
     EngineSynthesisResult,
     clean_studio_waveform,
+    has_tupi_landmark_targets,
     load_speaker_manifest,
     resample_mono_float32,
     resolve_device,
@@ -82,21 +84,25 @@ class MMSGuaraniEngine:
 
     @staticmethod
     def _resolve_speaking_rate(speaker_id: str) -> float:
-        """Return a natural, unhurried Latin-American/Tupi speaking_rate (~0.83-0.88)."""
+        """Return a continuous, natural Tupi speaking_rate (~0.98-1.02, clamped [0.94, 1.06])."""
         manifest = load_speaker_manifest()
         entry = manifest.get(speaker_id)
+        if speaker_id == "navarro":
+            if isinstance(entry, dict) and isinstance(entry.get("speaking_rate"), (int, float)):
+                return float(np.clip(float(entry["speaking_rate"]), 0.94, 1.06))
+            return 0.99
         if not isinstance(entry, dict):
-            return 0.85
+            return 0.99
         f0 = entry.get("f0_median_hz") or entry.get("expected_f0_hz") or entry.get("f0_hz")
         if isinstance(f0, (int, float)) and f0 > 0:
-            rate = 0.85 + (float(f0) - 165.0) * 0.00025
-            return float(np.clip(rate, 0.82, 0.88))
+            rate = 0.99 + (float(f0) - 165.0) * 0.00025
+            return float(np.clip(rate, 0.94, 1.06))
         gender = str(entry.get("gender", "")).strip().lower()
         if gender in ("f", "female"):
-            return 0.86
+            return 1.01
         if gender in ("m", "male"):
-            return 0.84
-        return 0.85
+            return 0.98
+        return 0.99
 
     def synthesize_raw_16k(
         self,
@@ -106,6 +112,8 @@ class MMSGuaraniEngine:
         ipa_phonemes: str = "",
         variant: TupiVariant = "TUPI_CLASSICO",
         speaking_rate: Optional[float] = None,
+        noise_scale: Optional[float] = None,
+        noise_scale_duration: Optional[float] = None,
     ) -> tuple[np.ndarray, float, str, int]:
         """Generate unpadded 16 kHz float32 VITS waveform plus latency and `<unk>` count."""
         self.load()
@@ -127,14 +135,27 @@ class MMSGuaraniEngine:
             fwd_kwargs: dict[str, Any] = {}
             if speaking_rate is not None:
                 fwd_kwargs["speaking_rate"] = float(speaking_rate)
-            wav16 = (
-                self._model(**inputs, **fwd_kwargs)
-                .waveform.squeeze()
-                .detach()
-                .cpu()
-                .numpy()
-                .astype(np.float32)
-            )
+            cfg = getattr(self._model, "config", None)
+            prev_ns = getattr(cfg, "noise_scale", None) if cfg is not None else None
+            prev_nsd = getattr(cfg, "noise_scale_duration", None) if cfg is not None else None
+            try:
+                if cfg is not None and noise_scale is not None:
+                    cfg.noise_scale = float(noise_scale)
+                if cfg is not None and noise_scale_duration is not None:
+                    cfg.noise_scale_duration = float(noise_scale_duration)
+                wav16 = (
+                    self._model(**inputs, **fwd_kwargs)
+                    .waveform.squeeze()
+                    .detach()
+                    .cpu()
+                    .numpy()
+                    .astype(np.float32)
+                )
+            finally:
+                if cfg is not None and noise_scale is not None and prev_ns is not None:
+                    cfg.noise_scale = prev_ns
+                if cfg is not None and noise_scale_duration is not None and prev_nsd is not None:
+                    cfg.noise_scale_duration = prev_nsd
 
         latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
         return wav16, latency_ms, bridge, unk_count
@@ -151,7 +172,10 @@ class MMSGuaraniEngine:
         target_sample_rate: int = 24000,
     ) -> EngineSynthesisResult:
         """Synthesize clean normalized waveform at `target_sample_rate` via `mms-tts-grn`."""
-        rate = self._resolve_speaking_rate(speaker_id)
+        base_rate = self._resolve_speaking_rate(speaker_id)
+        seed_text = (raw_text or guarani_bridge_text or "").encode("utf-8")
+        jitter = ((hashlib.sha256(seed_text).digest()[0] / 255.0) * 0.06) - 0.03
+        rate = float(np.clip(base_rate + jitter, 0.94, 1.06))
         wav16, gen_ms, bridge, unk_count = self.synthesize_raw_16k(
             guarani_bridge_text=guarani_bridge_text,
             raw_text=raw_text,
@@ -162,7 +186,7 @@ class MMSGuaraniEngine:
         t_post = time.perf_counter()
         wav_out = resample_mono_float32(wav16, _MMS_NATIVE_SAMPLE_RATE, int(target_sample_rate))
         effective_ipa = ipa_expected or ipa_phonemes
-        if effective_ipa and ("ʔ" in effective_ipa or "ɨ" in effective_ipa):
+        if has_tupi_landmark_targets(effective_ipa):
             wav_out = sculpt_tupi_landmarks(wav_out, wav_out, int(target_sample_rate), effective_ipa)
         cleaned = clean_studio_waveform(
             wav_out,

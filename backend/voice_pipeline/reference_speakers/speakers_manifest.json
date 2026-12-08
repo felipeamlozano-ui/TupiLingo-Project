@@ -1,6 +1,12 @@
 {
   "speakers": [
     {
+      "speaker_id": "navarro",
+      "gender": "M",
+      "file": "navarro_ref.wav",
+      "speaking_rate": 1.0
+    },
+    {
       "speaker_id": "spk_f_01",
       "gender": "F",
       "file": "spk_f_01.wav",
@@ -59,6 +65,18 @@
       "snr_db": 59.44,
       "kokoro_voice_pair": "pm_alex",
       "transcript": "calça. Pantoja sorriu acompanhando o gesto. Quanto ao Július Municipal, continuou o escrivão. É verdade, é um senhor cheio de maçadas esse doutor Maciel."
+    },
+    {
+      "speaker_id": "navarro",
+      "gender": "M",
+      "file": "navarro_ref.wav",
+      "source_dataset": "Corpus Navarro (real segments)",
+      "license": "Corpus Navarro / TupiLingo",
+      "sample_rate": 24000,
+      "duration_sec": 9.28,
+      "f0_median_hz": 180.28,
+      "snr_db": 69.88,
+      "transcript": "'y mba'e yby apŷaba nhe'enga mokõî nhũ kunhã pirá"
     }
   ]
 }

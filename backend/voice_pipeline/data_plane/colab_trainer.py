@@ -8,6 +8,7 @@ import itertools
 import json
 import logging
 import math
+import os
 from pathlib import Path
 import random
 import re
@@ -305,6 +306,36 @@ def _build_anchor_batches(
             batches.append(remaining_real[i : i + batch_size])
 
     return batches
+
+
+def _should_promote_checkpoint(
+    val_loss: Optional[float],
+    val_samples: int,
+    state_path: Path,
+) -> bool:
+    """Promote candidate checkpoint only if val_loss does not regress >2% (when val_samples>=20)."""
+    best_val: Optional[float] = None
+    if state_path.is_file():
+        try:
+            data = json.loads(state_path.read_text(encoding="utf-8"))
+            if isinstance(data.get("best_val_loss"), (int, float)):
+                best_val = float(data["best_val_loss"])
+        except Exception:
+            best_val = None
+
+    if val_loss is None or val_samples < 20:
+        if val_loss is not None and (best_val is None or val_loss < best_val):
+            state_path.parent.mkdir(parents=True, exist_ok=True)
+            state_path.write_text(json.dumps({"best_val_loss": float(val_loss)}), encoding="utf-8")
+        return True
+
+    if best_val is not None and float(val_loss) > best_val * 1.02:
+        return False
+
+    new_best = float(val_loss) if best_val is None else min(best_val, float(val_loss))
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    state_path.write_text(json.dumps({"best_val_loss": new_best}), encoding="utf-8")
+    return True
 
 
 class ColabTupiVITSTrainer:
@@ -776,11 +807,20 @@ class ColabTupiVITSTrainer:
                 "created_at": datetime.now(timezone.utc).isoformat(),
             },
         }
-        torch.save(ckpt_payload, ckpt_path)
-        self._latest_checkpoint = ckpt_path
+        state_path = self.checkpoints_dir / "train_state.json"
+        promoted = _should_promote_checkpoint(val_loss, len(prepared_val), state_path)
+        if promoted:
+            cand_path = self.checkpoints_dir / "tupi_vits_candidate.pt"
+            torch.save(ckpt_payload, cand_path)
+            os.replace(cand_path, ckpt_path)
+            self._latest_checkpoint = ckpt_path
+            self._checkpoint_loaded = True
+            detail_msg = f"VITS fine-tuning completed ({fp_note})"
+        else:
+            detail_msg = f"TRAIN_REJECTED: val_loss regressed ({val_loss})"
 
         # Hot-reload checkpoint into live MMS engine if available
-        if mms_engine is not None:
+        if promoted and mms_engine is not None:
             if hasattr(mms_engine, "load_checkpoint"):
                 mms_engine.load_checkpoint(ckpt_path)
             else:
@@ -809,7 +849,7 @@ class ColabTupiVITSTrainer:
             checkpoint_path=str(ckpt_path),
             device=str(device),
             elapsed_sec=round(time.perf_counter() - t0, 4),
-            detail=f"VITS fine-tuning completed ({fp_note})",
+            detail=detail_msg,
         )
         self._last_run = resp.model_dump()
         return resp

@@ -153,7 +153,12 @@ class NativeSynthesisService:
         except Exception:
             return None
 
-    async def synthesize_and_verify(self, req: SynthesizeAndVerifyRequest) -> dict[str, Any]:
+    async def synthesize_and_verify(
+        self,
+        req: SynthesizeAndVerifyRequest,
+        *,
+        record_sample: bool = True,
+    ) -> dict[str, Any]:
         """Single-pass neural TTS synthesis, studio normalization, lossless packaging & 5-Gate Bunker."""
         if self.effective_mode in _NEURAL_MODES:
             self.ensure_shared_registry()
@@ -248,17 +253,18 @@ class NativeSynthesisService:
             payload.update(diagnostics)
             return payload
 
-        await asyncio.to_thread(
-            self.trainer.record_approved_sample,
-            req.id,
-            req.raw_text,
-            req.guarani_bridge_text or "",
-            req.ipa_phonemes,
-            req.speaker_id,
-            packed.audio_bytes,
-            req.audio_format,
-            packed.sample_rate,
-        )
+        if record_sample:
+            await asyncio.to_thread(
+                self.trainer.record_approved_sample,
+                req.id,
+                req.raw_text,
+                req.guarani_bridge_text or "",
+                req.ipa_phonemes,
+                req.speaker_id,
+                packed.audio_bytes,
+                req.audio_format,
+                packed.sample_rate,
+            )
 
         audio_b64 = base64.b64encode(packed.audio_bytes).decode("ascii")
         resp = SynthesizeAndVerifyResponse(
@@ -278,3 +284,55 @@ class NativeSynthesisService:
         payload["security_metrics"]["diagnostics"] = diagnostics
         payload.update(diagnostics)
         return payload
+
+    async def synthesize_best_of_k(
+        self,
+        req: SynthesizeAndVerifyRequest,
+        k: int = 3,
+    ) -> dict[str, Any]:
+        """Generate up to `k` candidates, pick highest composite score, and record only winner."""
+        attempts = max(1, int(k))
+        best_payload: Optional[dict[str, Any]] = None
+        best_score = -1.0
+        best_approved = False
+        cands_run = 0
+
+        for _ in range(attempts):
+            cand = await self.synthesize_and_verify(req, record_sample=False)
+            cands_run += 1
+            sec = cand.get("security_metrics") or {}
+            per = sec.get("per")
+            acc = max(0.0, 1.0 - float(per)) if isinstance(per, (int, float)) else 0.0
+            sim = float(sec.get("speaker_sim") or 0.0)
+            utmos = float(sec.get("utmos") or 0.0)
+            score = 0.5 * acc + 0.3 * sim + 0.2 * min(1.0, utmos / 5.0)
+            approved = cand.get("status") == "APPROVED_ALL_5_GATES"
+
+            if best_payload is None or (approved and not best_approved) or (approved == best_approved and score > best_score):
+                best_payload = cand
+                best_score = score
+                best_approved = approved
+
+            if approved and acc >= 0.98:
+                break
+
+        assert best_payload is not None
+        if best_approved and best_payload.get("audio_b64"):
+            audio_bytes = base64.b64decode(best_payload["audio_b64"])
+            await asyncio.to_thread(
+                self.trainer.record_approved_sample,
+                req.id,
+                req.raw_text,
+                req.guarani_bridge_text or "",
+                req.ipa_phonemes,
+                req.speaker_id,
+                audio_bytes,
+                req.audio_format,
+                int(best_payload.get("sample_rate") or 24000),
+            )
+        best_payload["best_of_k"] = {
+            "k": attempts,
+            "attempts": cands_run,
+            "winner_score": round(best_score, 4),
+        }
+        return best_payload

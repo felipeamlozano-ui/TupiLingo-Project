@@ -264,7 +264,7 @@ async def _run_loop(args: argparse.Namespace) -> int:
         req = SynthesizeAndVerifyRequest(
             id=item.id,
             variant="TUPI_CLASSICO",
-            speaker_id="spk_m_01",
+            speaker_id=args.speaker,
             raw_text=item.raw_text,
             ipa_phonemes=item.ipa_phonemes,
             guarani_bridge_text=item.guarani_bridge_text,
@@ -273,7 +273,7 @@ async def _run_loop(args: argparse.Namespace) -> int:
             engine="mms_grn_seedvc",
             audio_format="wav",
         )
-        return await service.synthesize_and_verify(req)
+        return await service.synthesize_best_of_k(req, k=args.best_of_k)
 
     for n in range(args.start, args.end + 1):
         tag = f"b{n}k"
@@ -330,7 +330,8 @@ async def _run_loop(args: argparse.Namespace) -> int:
             batch_size=args.train_batch_size,
             local_manifests_dir=local_manifests_dir,
         )
-        service.reload_checkpoint()
+        if "TRAIN_REJECTED" not in str(getattr(train_res, "detail", "") or ""):
+            service.reload_checkpoint()
         _cleanup_vram()
         print_status(
             tag_layout,
@@ -361,6 +362,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--resume", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("--epochs", type=int, default=3)
     parser.add_argument("--train-batch-size", type=int, default=4)
+    parser.add_argument("--speaker", default="navarro")
+    parser.add_argument("--best-of-k", type=int, default=3)
     parser.add_argument("--backfill-only", action="store_true")
     args = parser.parse_args(argv)
 

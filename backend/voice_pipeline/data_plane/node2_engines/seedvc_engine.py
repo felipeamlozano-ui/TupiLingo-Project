@@ -17,6 +17,7 @@ from voice_pipeline.config import settings
 from voice_pipeline.data_plane.node2_engines.base import (
     EngineSynthesisResult,
     clean_studio_waveform,
+    has_tupi_landmark_targets,
     load_speaker_manifest,
     resample_mono_float32,
     resolve_device,
@@ -25,7 +26,7 @@ from voice_pipeline.data_plane.node2_engines.base import (
 )
 
 _WHISPER_SR = 16000
-_MAX_REF_SEC = 8.0
+_MAX_REF_SEC = 25.0
 
 
 def _ensure_seedvc_modules(seedvc_repo_dir: Optional[Path] = None) -> Path:
@@ -216,6 +217,8 @@ class SeedVCEngine:
         return out.last_hidden_state.to(torch.float32)[:, : wav16_t.size(-1) // 320 + 1]
 
     def _resolve_reference_wav_path(self, speaker_id: str) -> Path:
+        if speaker_id not in self._speaker_manifest:
+            self._speaker_manifest = load_speaker_manifest(self._explicit_ref_dir)
         entry = self._speaker_manifest.get(speaker_id)
         if entry:
             base_dir = Path(entry.get("_dir", settings.reference_speakers_dir))
@@ -223,6 +226,7 @@ class SeedVCEngine:
             if cand.exists():
                 return cand
         for base in (
+            Path("/content/tupilingo/backend/voice_pipeline/reference_speakers"),
             Path("/content/tupilingo/voice_pipeline/reference_speakers"),
             self._explicit_ref_dir,
             Path(settings.reference_speakers_dir),
@@ -230,9 +234,10 @@ class SeedVCEngine:
         ):
             if base is None:
                 continue
-            cand = Path(base) / f"{speaker_id}.wav"
-            if cand.exists():
-                return cand
+            for filename in (f"{speaker_id}.wav", f"{speaker_id}_ref.wav"):
+                cand = Path(base) / filename
+                if cand.exists():
+                    return cand
         raise FileNotFoundError(f"Reference speaker WAV not found for speaker_id={speaker_id!r}")
 
     def _get_target_prompt(self, speaker_id: str) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
@@ -326,7 +331,7 @@ class SeedVCEngine:
             vc_wave = self._vocoder(vc_target.float()).squeeze().detach().cpu().numpy().astype(np.float32)
 
         wav_out = resample_mono_float32(vc_wave, self._sv_sr, int(target_sample_rate))
-        if ipa_expected and ("ʔ" in ipa_expected or "ɨ" in ipa_expected):
+        if has_tupi_landmark_targets(ipa_expected):
             source_target_sr = resample_mono_float32(src_16, _WHISPER_SR, int(target_sample_rate))
             wav_out = sculpt_tupi_landmarks(
                 source_target_sr,
