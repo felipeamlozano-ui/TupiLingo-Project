@@ -234,7 +234,8 @@ def gather_classical_tupi_utterances(target_count: int = TARGET_COUNT) -> list[U
             seen.add(key)
             collected.append(item.model_copy(update={"speaker_id": "navarro"}))
 
-    _add_items(extractor.extract_full_sentences(limit=2000, speaker_id="navarro"))
+    if hasattr(extractor, "extract_full_sentences"):
+        _add_items(extractor.extract_full_sentences(limit=2000, speaker_id="navarro"))
     _add_items(extractor.extract_from_navarro(include_pending=True))
     _add_items(extractor.extract_from_lexicon())
     _add_items(extractor.extract_from_vector_store(limit=500))
