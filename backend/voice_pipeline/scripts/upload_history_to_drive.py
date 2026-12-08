@@ -67,11 +67,16 @@ def sync_history_to_drive(
             if _copy_if_changed(wav, trainer_audio / wav.name):
                 counts["real_copied"] += 1
             sid = f"real_{wav.stem}"
+            text_tupi = wav.stem.replace("_", " ")
             by_id.setdefault(
                 sid,
                 {
+                    "utterance_id": sid,
                     "sample_id": sid,
-                    "raw_text": wav.stem.replace("_", " "),
+                    "raw_text": text_tupi,
+                    "text_tupi": text_tupi,
+                    "ipa_expected": "",
+                    "guarani_bridge": "",
                     "source_type": "real",
                     "quality_tier": "real",
                     "excluded_from_training": False,

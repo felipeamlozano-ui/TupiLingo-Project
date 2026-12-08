@@ -158,6 +158,8 @@ class NativeSynthesisService:
         req: SynthesizeAndVerifyRequest,
         *,
         record_sample: bool = True,
+        noise_scale: Optional[float] = None,
+        speaking_rate_delta: Optional[float] = None,
     ) -> dict[str, Any]:
         """Single-pass neural TTS synthesis, studio normalization, lossless packaging & 5-Gate Bunker."""
         if self.effective_mode in _NEURAL_MODES:
@@ -173,17 +175,37 @@ class NativeSynthesisService:
                 ):
                     await asyncio.to_thread(mms_engine.load_checkpoint, ckpt_path)
 
+        synth_kwargs: dict[str, Any] = {
+            "guarani_bridge_text": req.guarani_bridge_text,
+            "kokoro_ipa_text": req.kokoro_ipa_text,
+            "engine": req.engine,
+        }
+        if noise_scale is not None:
+            synth_kwargs["noise_scale"] = noise_scale
+        if speaking_rate_delta is not None:
+            synth_kwargs["speaking_rate_delta"] = speaking_rate_delta
+
         async with self.model_pool.stage1_lock:
-            st1 = await asyncio.to_thread(
-                self.stage1_synthesizer.synthesize_waveform,
-                req.ipa_phonemes,
-                req.speaker_id,
-                req.variant,
-                req.raw_text,
-                guarani_bridge_text=req.guarani_bridge_text,
-                kokoro_ipa_text=req.kokoro_ipa_text,
-                engine=req.engine,
-            )
+            try:
+                st1 = await asyncio.to_thread(
+                    self.stage1_synthesizer.synthesize_waveform,
+                    req.ipa_phonemes,
+                    req.speaker_id,
+                    req.variant,
+                    req.raw_text,
+                    **synth_kwargs,
+                )
+            except TypeError:
+                st1 = await asyncio.to_thread(
+                    self.stage1_synthesizer.synthesize_waveform,
+                    req.ipa_phonemes,
+                    req.speaker_id,
+                    req.variant,
+                    req.raw_text,
+                    guarani_bridge_text=req.guarani_bridge_text,
+                    kokoro_ipa_text=req.kokoro_ipa_text,
+                    engine=req.engine,
+                )
 
         if self.effective_mode in _NEURAL_MODES:
             self.model_pool.mark_slot_loaded("stage1_engine", True)
@@ -297,8 +319,22 @@ class NativeSynthesisService:
         best_approved = False
         cands_run = 0
 
-        for _ in range(attempts):
-            cand = await self.synthesize_and_verify(req, record_sample=False)
+        candidate_profiles = [
+            (0.60, 0.0),
+            (0.50, -0.03),
+            (0.72, 0.02),
+        ]
+        for idx in range(attempts):
+            ns, srd = candidate_profiles[idx % len(candidate_profiles)]
+            try:
+                cand = await self.synthesize_and_verify(
+                    req,
+                    record_sample=False,
+                    noise_scale=ns,
+                    speaking_rate_delta=srd,
+                )
+            except TypeError:
+                cand = await self.synthesize_and_verify(req, record_sample=False)
             cands_run += 1
             sec = cand.get("security_metrics") or {}
             per = sec.get("per")

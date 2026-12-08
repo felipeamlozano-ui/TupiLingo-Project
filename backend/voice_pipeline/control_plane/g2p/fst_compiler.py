@@ -124,6 +124,43 @@ class _PhoneUnit:
 class TupiG2PCompiler:
     """Conversor grafema->fonema (FST determinístico) e ponte fonética para TTS."""
 
+    def __init__(self) -> None:
+        self._phonetic_compiler: Any = None
+
+    def _get_phonetic_compiler(self) -> Any:
+        if self._phonetic_compiler is None:
+            from voice_pipeline.phonetic_engine.phonology.phonetic_ir import TupiPhoneticCompiler
+
+            self._phonetic_compiler = TupiPhoneticCompiler()
+        return self._phonetic_compiler
+
+    def _consult_phonetic_ir(self, word: str) -> Any:
+        """Consulta `TupiPhoneticCompiler` (`PhoneticIR`) para alinhar acento lexical, /ɨ/, /ʔ/ e /ɨ̯/."""
+        from voice_pipeline.phonetic_engine.linguistic_ground_truth import TupiLexicalRecord
+        from voice_pipeline.phonetic_engine.phonology.ground_truth import get_navarro_entry
+
+        entry = get_navarro_entry(word)
+        if entry is None:
+            return None
+        record = TupiLexicalRecord(
+            id=entry.word_id,
+            grafia_original=entry.grafia,
+            significado=entry.meaning_pt,
+            segmentacao_silabica=list(entry.syllables_ipa),
+            fonemas=[],
+            transcricao_ipa=entry.ipa,
+            alofones_documentados=[],
+            nasalizacao={},
+            qualidade_vocalica=[],
+            caracteristicas_consonantais=[],
+            estrutura_silabica=[],
+            acentuacao_prosodia={"padrao": entry.stress_pattern},
+            variante_convencao=entry.linguistic_variant,
+            fonte_bibliografica=entry.reference_provenance,
+            nivel_confianca=0.98,
+        )
+        return self._get_phonetic_compiler().compile(record)
+
     def grapheme_to_ipa(self, text: str, variant: TupiVariant = "TUPI_CLASSICO") -> str:
         """Converte texto ortográfico Tupi em transcrição fonológica IPA delimitada por `/.../`."""
         if variant not in ("TUPI_CLASSICO", "TUPI_REVITALIZADO"):
@@ -164,6 +201,12 @@ class TupiG2PCompiler:
 
         self._apply_nasal_harmony(syllables)
         stressed_idx = self._resolve_stress_syllable(syllables)
+        if variant == "TUPI_CLASSICO" and not any(u.stressed for syl in syllables for u in syl):
+            ir = self._consult_phonetic_ir(w)
+            if ir is not None and ir.syllables:
+                ir_stressed = next((i for i, s in enumerate(ir.syllables) if s.is_stressed), None)
+                if ir_stressed is not None and 0 <= ir_stressed < len(syllables):
+                    stressed_idx = ir_stressed
 
         parts: list[str] = []
         for idx, syl in enumerate(syllables):
@@ -284,8 +327,17 @@ class TupiG2PCompiler:
                 continue
 
             # Regras para 'y', 'ŷ', 'ỹ', 'ý'
-            if ch in ("ŷ", "ỹ"):
-                units.append(_PhoneUnit("ɨ̃", stressed=(ch == "ŷ")))
+            if ch == "ŷ":
+                next_ch = word[i + 1] if i + 1 < n else ""
+                if next_ch in _GRAPHEME_VOWEL_CHARS:
+                    # 'ŷ' pré-vocálico (ex.: apŷaba) -> semivogal central /ɨ̯/ na sílaba tônica
+                    units.append(_PhoneUnit("ɨ̯", stressed=True))
+                else:
+                    units.append(_PhoneUnit("ɨ̃", stressed=True))
+                i += 1
+                continue
+            if ch == "ỹ":
+                units.append(_PhoneUnit("ɨ̃", stressed=False))
                 i += 1
                 continue
             if ch == "ý":
@@ -370,6 +422,12 @@ class TupiG2PCompiler:
         cursor = 0
         for v_pos, v_idx in enumerate(vowel_indices):
             onset_start = v_idx - 1 if (v_idx > cursor and units[v_idx - 1].symbol not in _ALL_VOWEL_PHONEMES) else v_idx
+            if (
+                onset_start > cursor
+                and units[onset_start].symbol == "ɨ̯"
+                and units[onset_start - 1].symbol not in _ALL_VOWEL_PHONEMES
+            ):
+                onset_start -= 1
 
             if onset_start > cursor and syllables:
                 # Consoantes intermediárias não alocadas no ataque ficam na coda da sílaba anterior.
@@ -500,7 +558,7 @@ class TupiG2PCompiler:
 
     def _ipa_to_guarani_bridge(self, ipa: str, variant: TupiVariant) -> str:
         s = unicodedata.normalize("NFC", ipa).lower()
-        for ch in ("/", "[", "]", ".", "ˈ", "ˌ", "-", "ː", "\u0361", "\u035c"):
+        for ch in ("/", "[", "]", ".", "ˈ", "ˌ", "-", "ː", "\u0361", "\u035c", "\u032f"):
             s = s.replace(ch, "")
         for src, dst in (
             ("ᵐb", "mb"),

@@ -21,15 +21,15 @@ class VoicePipelineConfig(BaseSettings):
         validation_alias="VOICE_PIPELINE_ENGINE",
     )
     colab_bridge_url: str = Field(
-        default="https://strengthening-alive-include-measuring.trycloudflare.com",
+        default="https://spread-pierce-wrestling-customize.trycloudflare.com",
         validation_alias="TUPILINGO_COLAB_URL",
     )
     colab_auth_token: str = Field(
-        default="2_kQ1c2zpoVp0TniiRqU4lwaMsfXdN_2",
+        default="cIFbSi6EcjyxOrsUK13oGQGvH3kUAIL-",
         validation_alias="TUPILINGO_COLAB_TOKEN",
     )
     rtx_data_plane_url: str = Field(
-        default="https://strengthening-alive-include-measuring.trycloudflare.com",
+        default="https://spread-pierce-wrestling-customize.trycloudflare.com",
         validation_alias="VOICE_PIPELINE_REMOTE_URL",
     )
     node2_tailscale_ip: str = "100.79.69.39"

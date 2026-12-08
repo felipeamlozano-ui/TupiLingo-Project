@@ -466,11 +466,14 @@ class ColabTupiVITSTrainer:
     def annotate_samples(self, items: list[Any]) -> int:
         """Upsert quality_tier, phoneme_accuracy_pct, and excluded_from_training in manifest.jsonl."""
         by_id: dict[str, dict[str, Any]] = {}
+        by_base_id: dict[str, dict[str, Any]] = {}
         for item in items:
             data = item.model_dump() if hasattr(item, "model_dump") else dict(item)
-            uid = str(data.get("utterance_id") or "").strip()
+            uid = str(data.get("utterance_id") or data.get("sample_id") or "").strip()
             if uid:
                 by_id[uid] = data
+                base_uid = re.sub(r"_b\d+k$", "", uid)
+                by_base_id.setdefault(base_uid, data)
         if not by_id or not self.manifest_path.is_file():
             return 0
 
@@ -486,9 +489,11 @@ class ColabTupiVITSTrainer:
                 continue
             if not isinstance(row, dict):
                 continue
-            uid = str(row.get("utterance_id") or "").strip()
-            if uid in by_id:
-                ann = by_id[uid]
+            uid = str(row.get("utterance_id") or row.get("sample_id") or "").strip()
+            ann = by_id.get(uid)
+            if ann is None and uid:
+                ann = by_base_id.get(re.sub(r"_b\d+k$", "", uid))
+            if ann is not None:
                 row["quality_tier"] = ann["quality_tier"]
                 if ann.get("phoneme_accuracy_pct") is not None:
                     row["phoneme_accuracy_pct"] = ann["phoneme_accuracy_pct"]
@@ -700,9 +705,15 @@ class ColabTupiVITSTrainer:
             self._last_run = resp.model_dump()
             return resp
 
+        target_epochs = 4 if (req.epochs == 3 and len(prepared) < 1500) else req.epochs
         param_groups = build_param_groups(model, req, freeze)
         trainable_params = [p for g in param_groups for p in g["params"]]
         optimizer = torch.optim.AdamW(param_groups)
+        scheduler = (
+            torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=max(1, target_epochs))
+            if hasattr(torch.optim, "lr_scheduler")
+            else None
+        )
         model.train()
 
         initial_loss: Optional[float] = None
@@ -712,7 +723,7 @@ class ColabTupiVITSTrainer:
         grad_accum = max(1, req.grad_accum_steps)
 
         try:
-            for epoch_idx in range(req.epochs):
+            for epoch_idx in range(target_epochs):
                 epoch_items = shuffled_epoch(prepared, req.shuffle_seed, epoch_idx)
                 batches = [
                     epoch_items[i : i + req.batch_size]
@@ -765,6 +776,8 @@ class ColabTupiVITSTrainer:
 
                 if epoch_losses:
                     final_loss = round(sum(epoch_losses) / len(epoch_losses), 6)
+                if scheduler is not None:
+                    scheduler.step()
                 epochs_completed += 1
 
             if prepared_val:

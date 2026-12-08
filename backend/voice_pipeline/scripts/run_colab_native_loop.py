@@ -226,12 +226,55 @@ def print_status(
 
 
 def run_backfill_drive(drive_root: Path) -> dict[str, int]:
-    """Index existing Drive `b*k_checkpoint.jsonl` manifests into trainer dataset."""
+    """Index existing Drive `batches/b*k/approved/*.json` and `b*k_checkpoint.jsonl` into trainer dataset."""
     layout = drive_layout(drive_root)
     trainer = ColabTupiVITSTrainer(
         dataset_dir=layout["trainer_dataset"],
         checkpoints_dir=layout["checkpoints"],
     )
+    existing_ids = {
+        str(s.get("utterance_id") or s.get("sample_id") or "").strip()
+        for s in trainer.list_samples()
+        if str(s.get("utterance_id") or s.get("sample_id") or "").strip()
+    }
+    indexed_approved = 0
+    batches_dir = layout["batches"]
+    if batches_dir.is_dir():
+        for json_path in sorted(batches_dir.glob("b*k/approved/*.json")):
+            wav_path = json_path.with_suffix(".wav")
+            if not wav_path.is_file():
+                continue
+            try:
+                meta = json.loads(json_path.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            if not isinstance(meta, dict):
+                continue
+            artifact_id = str(meta.get("artifact_id") or json_path.stem).strip()
+            if not artifact_id or artifact_id in existing_ids:
+                continue
+            trainer.record_approved_sample(
+                utterance_id=artifact_id,
+                text_tupi=str(meta.get("raw_text") or meta.get("text_tupi") or ""),
+                guarani_bridge=str(meta.get("guarani_bridge_text") or meta.get("guarani_bridge") or ""),
+                ipa_expected=str(meta.get("ipa_phonemes") or meta.get("ipa_expected") or ""),
+                speaker_id=str(meta.get("speaker_id") or "navarro"),
+                audio_bytes=wav_path.read_bytes(),
+                audio_format="wav",
+                sample_rate=int(meta.get("sample_rate") or 24000),
+            )
+            trainer.annotate_samples(
+                [
+                    {
+                        "utterance_id": artifact_id,
+                        "quality_tier": meta.get("quality_tier") or "silver",
+                        "phoneme_accuracy_pct": meta.get("phoneme_accuracy_pct"),
+                    }
+                ]
+            )
+            existing_ids.add(artifact_id)
+            indexed_approved += 1
+
     updated = 0
     for ckpt_file in sorted(layout["manifests"].glob("b*k_checkpoint.jsonl")):
         anns = collect_annotations(ckpt_file)
@@ -239,7 +282,7 @@ def run_backfill_drive(drive_root: Path) -> dict[str, int]:
             updated += trainer.annotate_samples(anns)
     samples = trainer.list_samples()
     _, _, tier_counts = build_training_pool(samples, TrainTupiModelRequest(max_samples=None))
-    return {"annotated": updated, **tier_counts}
+    return {"indexed_approved": indexed_approved, "annotated": updated, **tier_counts}
 
 
 async def _run_loop(args: argparse.Namespace) -> int:
@@ -260,27 +303,28 @@ async def _run_loop(args: argparse.Namespace) -> int:
     service = NativeSynthesisService(trainer=trainer)
     await service.warmup()
 
-    async def _synth_fn(item: Any) -> dict[str, Any]:
-        req = SynthesizeAndVerifyRequest(
-            id=item.id,
-            variant="TUPI_CLASSICO",
-            speaker_id=args.speaker,
-            raw_text=item.raw_text,
-            ipa_phonemes=item.ipa_phonemes,
-            guarani_bridge_text=item.guarani_bridge_text,
-            kokoro_ipa_text=item.kokoro_ipa_text,
-            prosody_tag=item.prosody_tag,
-            engine="mms_grn_seedvc",
-            audio_format="wav",
-        )
-        return await service.synthesize_best_of_k(req, k=args.best_of_k)
-
     for n in range(args.start, args.end + 1):
         tag = f"b{n}k"
         tag_layout = drive_layout(drive_root, tag=tag)
         work_batch_dir = work_dir / tag
         work_dataset_dir = work_dir / "dataset"
         work_batch_dir.mkdir(parents=True, exist_ok=True)
+
+        async def _synth_fn(item: Any, _tag: str = tag) -> dict[str, Any]:
+            artifact_id = f"{item.id}_{_tag}"
+            req = SynthesizeAndVerifyRequest(
+                id=artifact_id,
+                variant="TUPI_CLASSICO",
+                speaker_id=args.speaker,
+                raw_text=item.raw_text,
+                ipa_phonemes=item.ipa_phonemes,
+                guarani_bridge_text=item.guarani_bridge_text,
+                kokoro_ipa_text=item.kokoro_ipa_text,
+                prosody_tag=item.prosody_tag,
+                engine="mms_grn_seedvc",
+                audio_format="wav",
+            )
+            return await service.synthesize_best_of_k(req, k=args.best_of_k)
 
         if args.resume:
             prepare_resume(tag, tag_layout, local_manifests_dir)

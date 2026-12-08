@@ -240,15 +240,62 @@ class SeedVCEngine:
                     return cand
         raise FileNotFoundError(f"Reference speaker WAV not found for speaker_id={speaker_id!r}")
 
+    def _load_reference_audio(self, speaker_id: str, fallback_wav: Path) -> tuple[np.ndarray, int]:
+        """Concatenate up to 25s of clean real clips if available, else read fallback WAV."""
+        clip_dirs = [
+            fallback_wav.parent / f"{speaker_id}_clips",
+            fallback_wav.parent.parent / "trainer_dataset" / "audio",
+        ]
+        clips: list[Path] = []
+        for d in clip_dirs:
+            if d.is_dir():
+                pattern = "real_*.wav" if d.name == "audio" else "*.wav"
+                clips.extend(sorted(d.glob(pattern)))
+        if len(clips) <= 1:
+            audio, sr = sf.read(str(fallback_wav), dtype="float32", always_2d=False)
+            if audio.ndim > 1:
+                audio = np.mean(audio, axis=1)
+            return audio, int(sr)
+
+        target_sr = self._sv_sr
+        max_samples = int(target_sr * _MAX_REF_SEC)
+        gap = np.zeros(int(target_sr * 0.10), dtype=np.float32)
+        chunks: list[np.ndarray] = []
+        total = 0
+        for clip in clips:
+            try:
+                audio, sr = sf.read(str(clip), dtype="float32", always_2d=False)
+                if audio.ndim > 1:
+                    audio = np.mean(audio, axis=1)
+                resampled = resample_mono_float32(audio, int(sr), target_sr)
+                # Simple 70Hz DC/rumble high-pass via 1st-order diff-free filter if scipy available
+                try:
+                    from scipy.signal import butter, sosfiltfilt
+                    sos = butter(2, 70.0, btype="highpass", fs=target_sr, output="sos")
+                    resampled = sosfiltfilt(sos, resampled).astype(np.float32)
+                except Exception:
+                    pass
+                chunks.append(resampled)
+                chunks.append(gap)
+                total += len(resampled) + len(gap)
+                if total >= max_samples:
+                    break
+            except Exception:
+                continue
+        if not chunks:
+            audio, sr = sf.read(str(fallback_wav), dtype="float32", always_2d=False)
+            if audio.ndim > 1:
+                audio = np.mean(audio, axis=1)
+            return audio, int(sr)
+        return np.concatenate(chunks)[:max_samples], target_sr
+
     def _get_target_prompt(self, speaker_id: str) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         if speaker_id in self._speaker_cache:
             return self._speaker_cache[speaker_id]
         import torchaudio
 
         wav_path = self._resolve_reference_wav_path(speaker_id)
-        ref_audio, ref_sr = sf.read(str(wav_path), dtype="float32", always_2d=False)
-        if ref_audio.ndim > 1:
-            ref_audio = np.mean(ref_audio, axis=1)
+        ref_audio, ref_sr = self._load_reference_audio(speaker_id, wav_path)
 
         ref_sv = resample_mono_float32(ref_audio, int(ref_sr), self._sv_sr)[: int(self._sv_sr * _MAX_REF_SEC)]
         ref_16 = resample_mono_float32(ref_audio, int(ref_sr), _WHISPER_SR)[: int(_WHISPER_SR * _MAX_REF_SEC)]

@@ -305,7 +305,8 @@ def _load_reference_speaker_ids() -> tuple[str, ...]:
                 ids = tuple(
                     str(entry["speaker_id"]).strip()
                     for entry in entries
-                    if isinstance(entry, dict) and entry.get("speaker_id")
+                    if isinstance(entry, dict)
+                    and str(entry.get("speaker_id") or "").strip().startswith("spk_")
                 )
                 if ids:
                     return ids
@@ -631,3 +632,71 @@ class TupiCorpusExtractor:
                         return interleaved
 
         return interleaved
+
+    def extract_full_sentences(
+        self,
+        limit: int = 120,
+        speaker_id: str = "navarro",
+    ) -> list[UtteranceItem]:
+        """Extrai sentenças completas (>= 3 palavras) de Tupi Antigo clássico para síntese com locutor alvo."""
+        if limit <= 0:
+            return []
+
+        nav_items = self.extract_from_navarro()
+        rag_items = self.extract_from_vector_store(limit=max(120, limit * 2))
+        morf_items = self.expand_morphosyntax(limit_per_variant=max(60, limit))
+        lex_items = self.extract_from_lexicon()
+
+        seen: set[str] = set()
+        results: list[UtteranceItem] = []
+
+        for item in (*nav_items, *rag_items, *morf_items, *lex_items):
+            if item.variant != "TUPI_CLASSICO":
+                continue
+            words = [w for w in item.raw_text.strip().split() if w]
+            if len(words) < 3:
+                continue
+            norm_surface = re.sub(rf"[^{_TUPI_LOWER_LETTERS}'’\s]", "", item.raw_text.lower()).strip()
+            if not norm_surface or norm_surface in seen:
+                continue
+            seen.add(norm_surface)
+            results.append(item.model_copy(update={"speaker_id": speaker_id}))
+            if len(results) >= limit:
+                break
+
+        return results
+
+        return interleaved
+
+    def extract_full_sentences(
+        self,
+        limit: int = 120,
+        speaker_id: str = "navarro",
+    ) -> list[UtteranceItem]:
+        """Extrai sentenças completas (>= 3 palavras) de Tupi Antigo clássico para síntese com locutor alvo."""
+        if limit <= 0:
+            return []
+
+        nav_items = self.extract_from_navarro()
+        rag_items = self.extract_from_vector_store(limit=max(120, limit * 2))
+        morf_items = self.expand_morphosyntax(limit_per_variant=max(60, limit))
+        lex_items = self.extract_from_lexicon()
+
+        seen: set[str] = set()
+        results: list[UtteranceItem] = []
+
+        for item in (*nav_items, *rag_items, *morf_items, *lex_items):
+            if item.variant != "TUPI_CLASSICO":
+                continue
+            words = [w for w in item.raw_text.strip().split() if w]
+            if len(words) < 3:
+                continue
+            norm_surface = re.sub(rf"[^{_TUPI_LOWER_LETTERS}'’\s]", "", item.raw_text.lower()).strip()
+            if not norm_surface or norm_surface in seen:
+                continue
+            seen.add(norm_surface)
+            results.append(item.model_copy(update={"speaker_id": speaker_id}))
+            if len(results) >= limit:
+                break
+
+        return results

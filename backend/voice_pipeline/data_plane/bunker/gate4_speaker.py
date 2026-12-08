@@ -8,7 +8,7 @@ import json
 from math import gcd
 from pathlib import Path
 import threading
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Optional, Sequence, Union
 
 import numpy as np
 from scipy.signal import resample_poly
@@ -312,6 +312,74 @@ class Gate4SpeakerVerifier:
             emb = self._real_encoder.encode_batch(tensor).squeeze().detach().cpu().numpy()
         return _l2_normalize(emb.astype(np.float64))
 
+    def compute_navarro_centroid(
+        self,
+        real_wav_paths: Sequence[Union[str, Path]],
+        *,
+        save_path: Optional[Union[str, Path]] = None,
+    ) -> np.ndarray:
+        """Compute L2-normalized 192-D ECAPA centroid from multiple real Navarro WAV segments."""
+        paths = [Path(p) for p in real_wav_paths]
+        if not paths:
+            raise ValueError("real_wav_paths must not be empty")
+
+        embs: list[np.ndarray] = []
+        for wav_path in paths:
+            decoded = decode_audio_bytes(wav_path.read_bytes())
+            if self.is_neural or self._embedding_fn is not None:
+                emb = self._extract_real_embedding(decoded)
+            else:
+                emb, _, _, _ = self._build_mock_embeddings(decoded, "navarro")
+            if float(np.linalg.norm(emb)) > 1e-12:
+                embs.append(emb)
+
+        if not embs:
+            raise ValueError("No valid embeddings extracted from real_wav_paths")
+
+        centroid = _l2_normalize(np.mean(np.stack(embs, axis=0), axis=0))
+        self._ref_embeddings["navarro"] = centroid
+        if save_path is not None:
+            out = Path(save_path)
+            out.parent.mkdir(parents=True, exist_ok=True)
+            np.save(str(out), centroid)
+        return centroid
+
+    def _load_or_compute_navarro_centroid(self) -> Optional[np.ndarray]:
+        """Load cached navarro_centroid.npy or compute from real Navarro segments if available."""
+        candidate_dirs: list[Path] = []
+        if self._reference_speakers_dir is not None:
+            candidate_dirs.append(Path(self._reference_speakers_dir))
+        candidate_dirs.extend(
+            [
+                Path(settings.reference_speakers_dir),
+                Path(r"C:\TupiLingoNode2\reference_speakers"),
+                Path(__file__).resolve().parents[2] / "data" / "dataset" / "real" / "navarro",
+            ]
+        )
+
+        for base in candidate_dirs:
+            centroid_file = base / "navarro_centroid.npy"
+            if centroid_file.is_file():
+                try:
+                    arr = np.asarray(np.load(str(centroid_file)), dtype=np.float64).reshape(-1)
+                    if float(np.linalg.norm(arr)) > 1e-12:
+                        return _l2_normalize(arr)
+                except Exception:
+                    continue
+
+        for base in candidate_dirs:
+            if not base.is_dir():
+                continue
+            segs = sorted(base.glob("navarro_*.wav"))
+            if not segs and base.name == "navarro":
+                segs = sorted(base.glob("*.wav"))
+            if segs:
+                try:
+                    return self.compute_navarro_centroid(segs)
+                except Exception:
+                    continue
+        return None
+
     def _get_reference_speaker_embedding(
         self,
         speaker_id: str,
@@ -320,6 +388,12 @@ class Gate4SpeakerVerifier:
         """Load, compute, and cache 192-D ECAPA embedding from a real studio reference WAV."""
         if speaker_id in self._ref_embeddings:
             return self._ref_embeddings[speaker_id]
+
+        if speaker_id == "navarro":
+            centroid = self._load_or_compute_navarro_centroid()
+            if centroid is not None:
+                self._ref_embeddings[speaker_id] = centroid
+                return centroid
 
         spk_map = manifest if manifest is not None else _load_speaker_manifest_safe(self._reference_speakers_dir)
         wav_path: Optional[Path] = None
@@ -480,3 +554,13 @@ class Gate4SpeakerVerifier:
             reason=reason,
             reference_key=ref_key,
         )
+
+
+def compute_navarro_centroid(
+    real_wav_paths: Sequence[Union[str, Path]],
+    verifier: Optional[Gate4SpeakerVerifier] = None,
+    save_path: Optional[Union[str, Path]] = None,
+) -> np.ndarray:
+    """Compute Prof. Navarro's L2-normalized multi-segment centroid embedding."""
+    active_verifier = verifier if verifier is not None else Gate4SpeakerVerifier()
+    return active_verifier.compute_navarro_centroid(real_wav_paths, save_path=save_path)

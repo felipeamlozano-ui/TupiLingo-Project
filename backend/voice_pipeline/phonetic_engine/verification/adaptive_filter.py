@@ -166,9 +166,9 @@ class AdaptiveCurriculumFilter:
             return "rejected"
 
         if phoneme_acc >= 0.98:
-            return "gold"
-        if phoneme_acc >= 0.95:
             return "platinum"
+        if phoneme_acc >= 0.95:
+            return "gold"
         if phoneme_acc >= 0.90:
             return "silver"
         return "rejected"
