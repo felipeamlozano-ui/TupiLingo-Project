@@ -264,7 +264,7 @@ async def _run_loop(args: argparse.Namespace) -> int:
         req = SynthesizeAndVerifyRequest(
             id=item.id,
             variant="TUPI_CLASSICO",
-            speaker_id="navarro",
+            speaker_id="spk_m_01",
             raw_text=item.raw_text,
             ipa_phonemes=item.ipa_phonemes,
             guarani_bridge_text=item.guarani_bridge_text,
