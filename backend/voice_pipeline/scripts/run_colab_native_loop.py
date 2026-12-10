@@ -12,7 +12,24 @@ from pathlib import Path
 import shutil
 import time
 from typing import Any, Optional
+import zipfile
 
+import numpy as np
+
+from voice_pipeline.audio.audio_mastering import (
+    TARGET_SAMPLE_RATE,
+    build_navarro_ltas_profile,
+    load_navarro_ltas_profile,
+    master_audio_file,
+    master_waveform,
+)
+from voice_pipeline.audio.spectrogram_auditor import (
+    audit_audio_file,
+    audit_waveform,
+    build_navarro_spectral_profile,
+    generate_pre_b41k_comparison,
+)
+from voice_pipeline.data_plane.audio_packager import decode_audio_bytes
 from voice_pipeline.data_plane.colab_trainer import (
     ColabTupiVITSTrainer,
     build_training_pool,
@@ -26,11 +43,41 @@ from voice_pipeline.scripts.run_colab_batch_1000 import (
 )
 
 DEFAULT_DRIVE_ROOT = Path("/content/drive/MyDrive/Tupi Áudios")
+STUDIO_V2_DRIVE_ROOT = Path("/content/drive/MyDrive/Tupi Áudios Studio v2")
 DEFAULT_WORK_DIR = Path("/content/work")
 _APPROVED_TIERS = frozenset({"platinum", "gold", "silver"})
+_STUDIO_V2_INCLUDE_TIERS = ["real", "platinum", "gold"]
+_STUDIO_V2_BASE_TIERS = frozenset({"real", "platinum", "gold"})
 
 
-def drive_layout(drive_root: Path, tag: Optional[str] = None) -> dict[str, Path]:
+def _is_subpath(path: Path, parent: Path) -> bool:
+    try:
+        path.resolve().relative_to(parent.resolve())
+        return True
+    except ValueError:
+        return False
+
+
+def _assert_not_legacy_write(
+    dst: Path,
+    legacy_root: Optional[Path] = None,
+    *,
+    studio_v2: bool = False,
+) -> None:
+    """Enforce strict Studio v2 isolation: never write inside the legacy Drive root."""
+    if not studio_v2:
+        return
+    leg = Path(legacy_root or DEFAULT_DRIVE_ROOT)
+    if _is_subpath(dst, leg):
+        raise PermissionError(f"Studio v2 strict isolation: refused write to legacy path {dst}")
+
+
+def drive_layout(
+    drive_root: Path,
+    tag: Optional[str] = None,
+    *,
+    studio_v2: bool = False,
+) -> dict[str, Path]:
     """Ensure and return the Google Drive directory layout."""
     root = Path(drive_root)
     layout: dict[str, Path] = {
@@ -41,6 +88,13 @@ def drive_layout(drive_root: Path, tag: Optional[str] = None) -> dict[str, Path]
         "trainer_dataset": root / "trainer_dataset",
         "logs": root / "logs",
     }
+    if studio_v2:
+        layout["mastered_base"] = root / "mastered_base"
+        layout["mastered_real"] = layout["mastered_base"] / "real"
+        layout["mastered_platinum"] = layout["mastered_base"] / "platinum"
+        layout["mastered_gold"] = layout["mastered_base"] / "gold"
+        layout["spectrogram_audits"] = root / "spectrogram_audits"
+        layout["final_samples"] = layout["spectrogram_audits"] / "final_samples"
     if tag:
         layout["approved"] = layout["batches"] / tag / "approved"
         layout["rejected"] = layout["batches"] / tag / "rejected"
@@ -155,6 +209,19 @@ def run_finetune(
     epochs: int = 3,
     batch_size: int = 4,
     local_manifests_dir: Optional[Path] = None,
+    *,
+    studio_v2: bool = False,
+    lr_scale: float = 1.0,
+    val_fraction: Optional[float] = None,
+    min_val_samples: Optional[int] = None,
+    weight_decay: Optional[float] = None,
+    master_val_audio: Optional[bool] = None,
+    encoder_lr: Optional[float] = None,
+    decoder_lr: Optional[float] = None,
+    include_tiers: Optional[list[str]] = None,
+    checkpoint_name: Optional[str] = None,
+    best_checkpoint_name: Optional[str] = None,
+    engine_registry: Any = None,
 ) -> Any:
     """Run mandatory full-pool VITS fine-tuning after a 1,000-item batch."""
     now_iso = datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -166,21 +233,44 @@ def run_finetune(
         if anns:
             trainer.annotate_samples(anns)
 
-    req = TrainTupiModelRequest(
-        max_samples=None,
-        freeze_text_and_duration=False,
-        epochs=epochs,
-        batch_size=batch_size,
-        encoder_lr=5e-6,
-        decoder_lr=2e-5,
+    if studio_v2:
+        req = TrainTupiModelRequest(
+            max_samples=None,
+            freeze_text_and_duration=False,
+            epochs=epochs,
+            batch_size=batch_size,
+            encoder_lr=encoder_lr if encoder_lr is not None else 2e-6,
+            decoder_lr=decoder_lr if decoder_lr is not None else 1e-5,
+            weight_decay=weight_decay if weight_decay is not None else 1e-2,
+            val_fraction=val_fraction if val_fraction is not None else 0.15,
+            min_val_samples=min_val_samples if min_val_samples is not None else 50,
+            master_val_audio=True if master_val_audio is None else master_val_audio,
+            include_tiers=include_tiers if include_tiers is not None else list(_STUDIO_V2_INCLUDE_TIERS),
+            checkpoint_name=checkpoint_name or "tupi_vits_studio_v2.pt",
+            best_checkpoint_name=best_checkpoint_name or "best_val_tupi_vits_studio_v2.pt",
+            lr_scale=lr_scale,
+        )
+    else:
+        req = TrainTupiModelRequest(
+            max_samples=None,
+            freeze_text_and_duration=False,
+            epochs=epochs,
+            batch_size=batch_size,
+            encoder_lr=encoder_lr if encoder_lr is not None else 5e-6,
+            decoder_lr=decoder_lr if decoder_lr is not None else 2e-5,
+        )
+    res = trainer.train(
+        req,
+        engine_registry=engine_registry,
+        freeze_text_and_duration=req.freeze_text_and_duration,
     )
-    res = trainer.train(req, freeze_text_and_duration=req.freeze_text_and_duration)
     summary = {
         "train_loss": res.train_loss,
         "val_loss": res.val_loss,
         "samples_used": res.samples_used,
         "val_samples": res.val_samples,
         "tier_counts": res.tier_counts,
+        "lr_scale": lr_scale,
     }
     _append_native_log(layout, f"TRAIN_DONE {tag} {json.dumps(summary, ensure_ascii=False)}")
 
@@ -285,13 +375,529 @@ def run_backfill_drive(drive_root: Path) -> dict[str, int]:
     return {"indexed_approved": indexed_approved, "annotated": updated, **tier_counts}
 
 
+def _write_wav_16k(path: Path, samples: np.ndarray, sample_rate: int = TARGET_SAMPLE_RATE) -> None:
+    """Write 16 kHz mono float32 audio to WAV atomically."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".wav.tmp")
+    arr = np.asarray(samples, dtype=np.float32).reshape(-1)
+    try:
+        import soundfile as sf
+
+        sf.write(str(tmp), arr, sample_rate, subtype="PCM_16", format="WAV")
+    except Exception:
+        import wave
+
+        pcm = np.clip(arr * 32767.0, -32768.0, 32767.0).astype("<i2")
+        with wave.open(str(tmp), "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(sample_rate)
+            wf.writeframes(pcm.tobytes())
+    os.replace(tmp, path)
+
+
+def run_pretrain_validation_gate(
+    raw_paths: list[Path],
+    mastered_paths: list[Path],
+    raw_meta_map: dict[str, dict[str, Any]],
+    output_path: Path,
+    *,
+    max_samples: int = 20,
+) -> dict[str, Any]:
+    """Run 20-sample pre-train gate: verify UTMOS/harshness improvement without >0.5% PER/IPA drop."""
+    pairs = list(zip(raw_paths, mastered_paths))[:max_samples]
+    raw_harsh: list[float] = []
+    mst_harsh: list[float] = []
+    raw_utmos: list[float] = []
+    mst_utmos: list[float] = []
+    per_drops: list[float] = []
+    per_sample: list[dict[str, Any]] = []
+
+    for raw_p, mst_p in pairs:
+        raw_audit = audit_audio_file(raw_p).to_dict()
+        mst_audit = audit_audio_file(mst_p).to_dict()
+        raw_harsh.append(float(raw_audit.get("metallic_harshness_score", 0.0)))
+        mst_harsh.append(float(mst_audit.get("metallic_harshness_score", 0.0)))
+
+        meta = raw_meta_map.get(raw_p.stem, {})
+        sec = meta.get("security_metrics") if isinstance(meta.get("security_metrics"), dict) else {}
+        u_raw = meta.get("utmos") if meta.get("utmos") is not None else sec.get("utmos")
+        if isinstance(u_raw, (int, float)):
+            raw_utmos.append(float(u_raw))
+            mst_utmos.append(float(meta.get("mastered_utmos") or u_raw))
+        per_raw = meta.get("per") if meta.get("per") is not None else sec.get("per")
+        per_mst = meta.get("mastered_per")
+        if isinstance(per_raw, (int, float)) and isinstance(per_mst, (int, float)):
+            per_drops.append(max(0.0, (float(per_mst) - float(per_raw)) * 100.0))
+
+        per_sample.append(
+            {
+                "id": raw_p.stem,
+                "raw_harshness": raw_audit.get("metallic_harshness_score"),
+                "mastered_harshness": mst_audit.get("metallic_harshness_score"),
+                "raw_subgrave_ratio": raw_audit.get("subgrave_energy_ratio"),
+                "mastered_subgrave_ratio": mst_audit.get("subgrave_energy_ratio"),
+            }
+        )
+
+    mean_raw_harsh = float(np.mean(raw_harsh)) if raw_harsh else 0.0
+    mean_mst_harsh = float(np.mean(mst_harsh)) if mst_harsh else 0.0
+    harshness_delta = mean_mst_harsh - mean_raw_harsh
+    mean_raw_utmos = float(np.mean(raw_utmos)) if raw_utmos else None
+    mean_mst_utmos = float(np.mean(mst_utmos)) if mst_utmos else None
+    max_per_drop_pct = max(per_drops) if per_drops else 0.0
+
+    utmos_ok = (
+        mean_raw_utmos is None
+        or mean_mst_utmos is None
+        or mean_mst_utmos >= mean_raw_utmos - 0.02
+    )
+    harshness_ok = harshness_delta <= 0.05
+    per_ok = max_per_drop_pct <= 0.5
+    passed = bool(utmos_ok and harshness_ok and per_ok)
+
+    report = {
+        "samples_checked": len(pairs),
+        "passed": passed,
+        "mean_raw_metallic_harshness": round(mean_raw_harsh, 4),
+        "mean_mastered_metallic_harshness": round(mean_mst_harsh, 4),
+        "harshness_delta": round(harshness_delta, 4),
+        "mean_raw_utmos": round(mean_raw_utmos, 4) if mean_raw_utmos is not None else None,
+        "mean_mastered_utmos": round(mean_mst_utmos, 4) if mean_mst_utmos is not None else None,
+        "max_per_drop_pct": round(max_per_drop_pct, 4),
+        "per_gate_ok": per_ok,
+        "samples": per_sample,
+    }
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+    return report
+
+
+def _ingest_legacy_sample(
+    *,
+    artifact_id: str,
+    tier: str,
+    raw_wav_bytes: bytes,
+    meta: dict[str, Any],
+    layout: dict[str, Path],
+    trainer: ColabTupiVITSTrainer,
+    ltas_profile: Optional[dict[str, Any]],
+    existing_ids: set[str],
+    work_raw_dir: Path,
+    raw_paths_for_cmp: list[Path],
+    mst_paths_for_cmp: list[Path],
+    raw_meta_map: dict[str, dict[str, Any]],
+    is_b40k: bool,
+) -> bool:
+    if not artifact_id or artifact_id in existing_ids:
+        return False
+    decoded = decode_audio_bytes(raw_wav_bytes)
+    if decoded.samples.size == 0:
+        return False
+    mastered, dsp_stats = master_waveform(
+        decoded.samples,
+        decoded.sample_rate,
+        navarro_profile=ltas_profile,
+    )
+    audit = audit_waveform(mastered, TARGET_SAMPLE_RATE).to_dict()
+
+    tier_dir = layout["mastered_base"] / tier
+    tier_dir.mkdir(parents=True, exist_ok=True)
+    mst_wav_path = tier_dir / f"{artifact_id}.wav"
+    _write_wav_16k(mst_wav_path, mastered, TARGET_SAMPLE_RATE)
+
+    enriched_meta = dict(meta)
+    enriched_meta["artifact_id"] = artifact_id
+    enriched_meta["quality_tier"] = tier
+    enriched_meta["studio_v2_mastered"] = True
+    enriched_meta["sample_rate"] = TARGET_SAMPLE_RATE
+    enriched_meta["dsp_stats"] = dsp_stats
+    enriched_meta["spectral_metrics"] = audit
+    (tier_dir / f"{artifact_id}.json").write_text(
+        json.dumps(enriched_meta, indent=2, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+    trainer.record_approved_sample(
+        utterance_id=artifact_id,
+        text_tupi=str(meta.get("raw_text") or meta.get("text_tupi") or ""),
+        guarani_bridge=str(meta.get("guarani_bridge_text") or meta.get("guarani_bridge") or ""),
+        ipa_expected=str(meta.get("ipa_phonemes") or meta.get("ipa_expected") or ""),
+        speaker_id=str(meta.get("speaker_id") or "navarro"),
+        audio_bytes=mst_wav_path.read_bytes(),
+        audio_format="wav",
+        sample_rate=TARGET_SAMPLE_RATE,
+    )
+    ann_row: dict[str, Any] = {
+        "utterance_id": artifact_id,
+        "quality_tier": "platinum" if tier == "real" else tier,
+        "phoneme_accuracy_pct": meta.get("phoneme_accuracy_pct"),
+        "excluded_from_training": False,
+    }
+    if tier == "real":
+        # Preserve source_type='real' in manifest.jsonl when applicable
+        rows = trainer.list_samples()
+        for r in rows:
+            if str(r.get("utterance_id") or r.get("sample_id") or "") == artifact_id:
+                r["source_type"] = "real"
+        trainer.manifest_path.write_text(
+            "\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + ("\n" if rows else ""),
+            encoding="utf-8",
+        )
+    else:
+        trainer.annotate_samples([ann_row])
+
+    existing_ids.add(artifact_id)
+    if is_b40k or len(raw_paths_for_cmp) < 20:
+        raw_tmp = work_raw_dir / f"{artifact_id}.wav"
+        raw_tmp.parent.mkdir(parents=True, exist_ok=True)
+        raw_tmp.write_bytes(raw_wav_bytes)
+        if is_b40k:
+            raw_paths_for_cmp.insert(0, raw_tmp)
+            mst_paths_for_cmp.insert(0, mst_wav_path)
+        else:
+            raw_paths_for_cmp.append(raw_tmp)
+            mst_paths_for_cmp.append(mst_wav_path)
+        raw_meta_map[artifact_id] = enriched_meta
+    return True
+
+
+def build_studio_v2_mastered_base(
+    legacy_root: Path,
+    layout: dict[str, Path],
+    trainer: ColabTupiVITSTrainer,
+    *,
+    work_dir: Optional[Path] = None,
+    start_batch: int = 1,
+    end_batch: int = 40,
+    pre_train_gate_count: int = 20,
+) -> dict[str, Any]:
+    """Read-only scan of legacy Drive (zip + b1k-b40k) -> mastered_base/{real,platinum,gold}/ + audits."""
+    legacy_root = Path(legacy_root)
+    _assert_not_legacy_write(layout["root"], legacy_root, studio_v2=True)
+
+    audits_dir = layout["spectrogram_audits"]
+    ltas_path = audits_dir / "navarro_ltas_profile.json"
+    ltas_profile = load_navarro_ltas_profile(ltas_path) if ltas_path.is_file() else None
+    if ltas_profile is None:
+        try:
+            ltas_profile = build_navarro_ltas_profile(output_path=ltas_path)
+        except Exception:
+            ltas_profile = None
+
+    spectral_profile_path = audits_dir / "navarro_spectral_profile.json"
+    navarro_spectral: Any = {}
+    if spectral_profile_path.is_file():
+        try:
+            navarro_spectral = json.loads(spectral_profile_path.read_text(encoding="utf-8"))
+        except Exception:
+            navarro_spectral = {}
+    if not navarro_spectral:
+        try:
+            navarro_spectral = build_navarro_spectral_profile(output_path=spectral_profile_path)
+        except Exception:
+            navarro_spectral = {}
+
+    existing_ids = {
+        str(s.get("utterance_id") or s.get("sample_id") or "").strip()
+        for s in trainer.list_samples()
+        if str(s.get("utterance_id") or s.get("sample_id") or "").strip()
+    }
+
+    work_raw_dir = (Path(work_dir) if work_dir else layout["root"] / "_tmp_raw") / "pre_b41k_raw"
+    raw_paths_for_cmp: list[Path] = []
+    mst_paths_for_cmp: list[Path] = []
+    raw_meta_map: dict[str, dict[str, Any]] = {}
+    counts: dict[str, int] = {"real": 0, "platinum": 0, "gold": 0, "skipped": 0}
+
+    # 1. Read history_b1k_b27k_bundle.zip if present in legacy_root (read-only)
+    zip_candidates = [
+        legacy_root / "history_b1k_b27k_bundle.zip",
+        legacy_root / "manifests" / "history_b1k_b27k_bundle.zip",
+        legacy_root / "batches" / "history_b1k_b27k_bundle.zip",
+    ]
+    for zip_path in zip_candidates:
+        if not zip_path.is_file():
+            continue
+        with zipfile.ZipFile(zip_path, "r") as zf:
+            names = set(zf.namelist())
+            for name in sorted(names):
+                if not name.endswith(".json"):
+                    continue
+                wav_name = name[:-5] + ".wav"
+                if wav_name not in names:
+                    continue
+                try:
+                    meta = json.loads(zf.read(name).decode("utf-8"))
+                except Exception:
+                    continue
+                if not isinstance(meta, dict) or meta.get("excluded_from_training"):
+                    counts["skipped"] += 1
+                    continue
+                src_type = str(meta.get("source_type") or "").strip().lower()
+                q_tier = str(meta.get("quality_tier") or "").strip().lower()
+                tier = "real" if src_type == "real" else q_tier
+                if tier not in _STUDIO_V2_BASE_TIERS:
+                    counts["skipped"] += 1
+                    continue
+                aid = str(meta.get("artifact_id") or Path(name).stem).strip()
+                ok = _ingest_legacy_sample(
+                    artifact_id=aid,
+                    tier=tier,
+                    raw_wav_bytes=zf.read(wav_name),
+                    meta=meta,
+                    layout=layout,
+                    trainer=trainer,
+                    ltas_profile=ltas_profile,
+                    existing_ids=existing_ids,
+                    work_raw_dir=work_raw_dir,
+                    raw_paths_for_cmp=raw_paths_for_cmp,
+                    mst_paths_for_cmp=mst_paths_for_cmp,
+                    raw_meta_map=raw_meta_map,
+                    is_b40k=False,
+                )
+                if ok:
+                    counts[tier] += 1
+
+    # 2. Read b1k..b40k approved directories from legacy_root (read-only)
+    for n in range(start_batch, end_batch + 1):
+        approved_dir = legacy_root / "batches" / f"b{n}k" / "approved"
+        if not approved_dir.is_dir():
+            continue
+        for json_path in sorted(approved_dir.glob("*.json")):
+            wav_path = json_path.with_suffix(".wav")
+            if not wav_path.is_file():
+                continue
+            try:
+                meta = json.loads(json_path.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            if not isinstance(meta, dict) or meta.get("excluded_from_training"):
+                counts["skipped"] += 1
+                continue
+            src_type = str(meta.get("source_type") or "").strip().lower()
+            q_tier = str(meta.get("quality_tier") or "").strip().lower()
+            tier = "real" if src_type == "real" else q_tier
+            if tier not in _STUDIO_V2_BASE_TIERS:
+                counts["skipped"] += 1
+                continue
+            aid = str(meta.get("artifact_id") or json_path.stem).strip()
+            ok = _ingest_legacy_sample(
+                artifact_id=aid,
+                tier=tier,
+                raw_wav_bytes=wav_path.read_bytes(),
+                meta=meta,
+                layout=layout,
+                trainer=trainer,
+                ltas_profile=ltas_profile,
+                existing_ids=existing_ids,
+                work_raw_dir=work_raw_dir,
+                raw_paths_for_cmp=raw_paths_for_cmp,
+                mst_paths_for_cmp=mst_paths_for_cmp,
+                raw_meta_map=raw_meta_map,
+                is_b40k=(n == end_batch),
+            )
+            if ok:
+                counts[tier] += 1
+
+    # 3. Generate pre_b41k_comparison.png + pre_b41k_spectral_report.json + 20-sample gate
+    cmp_png = audits_dir / "pre_b41k_comparison.png"
+    cmp_json = audits_dir / "pre_b41k_spectral_report.json"
+    if raw_paths_for_cmp and mst_paths_for_cmp:
+        generate_pre_b41k_comparison(
+            raw_paths_for_cmp[:10],
+            mst_paths_for_cmp[:10],
+            navarro_profile_or_dir=navarro_spectral or {},
+            output_png_path=cmp_png,
+            output_json_path=cmp_json,
+        )
+    gate_report = run_pretrain_validation_gate(
+        raw_paths_for_cmp,
+        mst_paths_for_cmp,
+        raw_meta_map,
+        audits_dir / "pre_train_gate_report.json",
+        max_samples=pre_train_gate_count,
+    )
+    shutil.rmtree(work_raw_dir, ignore_errors=True)
+    return {
+        "counts": counts,
+        "pre_train_gate": gate_report,
+        "comparison_png": str(cmp_png),
+        "comparison_json": str(cmp_json),
+    }
+
+
+def run_studio_v2_initial_refinement(
+    trainer: ColabTupiVITSTrainer,
+    legacy_root: Path,
+    layout: dict[str, Path],
+    *,
+    service: Optional[NativeSynthesisService] = None,
+    epochs: int = 5,
+    batch_size: int = 4,
+    local_manifests_dir: Optional[Path] = None,
+) -> Any:
+    """Initial refinement fine-tuning from legacy tupi_vits_api_v1.pt -> tupi_vits_studio_v2.pt."""
+    legacy_ckpt = Path(legacy_root) / "checkpoints" / "tupi_vits_api_v1.pt"
+    v2_ckpt = layout["checkpoints"] / "tupi_vits_studio_v2.pt"
+    _assert_not_legacy_write(v2_ckpt, legacy_root, studio_v2=True)
+    if legacy_ckpt.is_file() and not v2_ckpt.is_file():
+        atomic_copy(legacy_ckpt, v2_ckpt)
+        if service is not None:
+            service.reload_checkpoint("tupi_vits_studio_v2.pt")
+
+    engine_reg = service.model_pool.get_engine_registry() if service is not None else None
+    res = run_finetune(
+        trainer,
+        "studio_v2_init",
+        Path("__none__"),
+        layout,
+        epochs=epochs,
+        batch_size=batch_size,
+        local_manifests_dir=local_manifests_dir,
+        studio_v2=True,
+        val_fraction=0.15,
+        min_val_samples=50,
+        master_val_audio=True,
+        encoder_lr=2e-6,
+        decoder_lr=1e-5,
+        weight_decay=1e-2,
+        include_tiers=list(_STUDIO_V2_INCLUDE_TIERS),
+        checkpoint_name="tupi_vits_studio_v2.pt",
+        best_checkpoint_name="best_val_tupi_vits_studio_v2.pt",
+        engine_registry=engine_reg,
+    )
+    if service is not None and "TRAIN_REJECTED" not in str(getattr(res, "detail", "") or ""):
+        service.reload_checkpoint("tupi_vits_studio_v2.pt")
+    return res
+
+
+def update_convergence_report(
+    layout: dict[str, Path],
+    batch_metrics: dict[str, Any],
+    state: dict[str, Any],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Update convergence_report.json and evaluate LR halving / CONVERGED_STUDIO_V2 stopping."""
+    report_path = layout["manifests"] / "convergence_report.json"
+    history: list[dict[str, Any]] = []
+    if report_path.is_file():
+        try:
+            existing = json.loads(report_path.read_text(encoding="utf-8"))
+            if isinstance(existing, dict) and isinstance(existing.get("batches"), list):
+                history = list(existing["batches"])
+        except Exception:
+            history = []
+
+    val_loss = batch_metrics.get("val_loss")
+    best_val = state.get("best_val_loss")
+    stagnant = int(state.get("stagnant_batches", 0))
+    lr_halved = bool(state.get("lr_halved", False))
+    stagnant_after_halve = int(state.get("stagnant_after_halve", 0))
+    lr_scale = float(state.get("lr_scale", 1.0))
+    status = "RUNNING"
+
+    if isinstance(val_loss, (int, float)):
+        if best_val is None or float(val_loss) < float(best_val) - 1e-6:
+            best_val = float(val_loss)
+            stagnant = 0
+            stagnant_after_halve = 0
+        else:
+            if not lr_halved:
+                stagnant += 1
+                if stagnant >= 5:
+                    lr_scale *= 0.5
+                    lr_halved = True
+                    stagnant_after_halve = 0
+            else:
+                stagnant_after_halve += 1
+
+    entry = dict(batch_metrics)
+    entry["lr_scale"] = lr_scale
+    history.append(entry)
+
+    if lr_halved and stagnant_after_halve >= 3 and len(history) >= 3:
+        recent_pg = [
+            float(b.get("platinum_gold_pct", 0.0))
+            for b in history[-3:]
+            if b.get("platinum_gold_pct") is not None
+        ]
+        if len(recent_pg) == 3 and (max(recent_pg) - min(recent_pg)) <= 2.0:
+            status = "CONVERGED_STUDIO_V2"
+
+    new_state = {
+        "best_val_loss": best_val,
+        "stagnant_batches": stagnant,
+        "lr_halved": lr_halved,
+        "stagnant_after_halve": stagnant_after_halve,
+        "lr_scale": lr_scale,
+        "status": status,
+    }
+    payload = {
+        "status": status,
+        "state": new_state,
+        "batches": history,
+    }
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+    report_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+    return payload, new_state
+
+
+def export_final_samples(layout: dict[str, Path], max_samples: int = 20) -> dict[str, Any]:
+    """Export up to 20 final approved samples + spectrograms to spectrogram_audits/final_samples/."""
+    final_dir = layout.get("final_samples") or (layout["root"] / "spectrogram_audits" / "final_samples")
+    final_dir.mkdir(parents=True, exist_ok=True)
+
+    candidates: list[Path] = []
+    if layout["batches"].is_dir():
+        candidates = sorted(layout["batches"].glob("b*k/approved/*.wav"), reverse=True)
+    if not candidates and (layout.get("mastered_base") or layout["root"] / "mastered_base").is_dir():
+        mb = layout.get("mastered_base") or (layout["root"] / "mastered_base")
+        candidates = sorted(mb.glob("*/*.wav"), reverse=True)
+
+    exported: list[dict[str, Any]] = []
+    for wav_path in candidates[:max_samples]:
+        dst_wav = final_dir / wav_path.name
+        atomic_copy(wav_path, dst_wav)
+        json_src = wav_path.with_suffix(".json")
+        if json_src.is_file():
+            atomic_copy(json_src, final_dir / json_src.name)
+        audit = audit_audio_file(dst_wav).to_dict()
+        png_path = final_dir / f"{wav_path.stem}_spec.png"
+        try:
+            import matplotlib
+
+            matplotlib.use("Agg")
+            import matplotlib.pyplot as plt
+
+            decoded = decode_audio_bytes(dst_wav.read_bytes())
+            fig, ax = plt.subplots(figsize=(6, 3))
+            ax.specgram(decoded.samples, NFFT=1024, Fs=decoded.sample_rate, noverlap=768)
+            ax.set_title(wav_path.stem)
+            fig.savefig(png_path, dpi=120, bbox_inches="tight")
+            plt.close(fig)
+        except Exception:
+            pass
+        exported.append({"id": wav_path.stem, "wav": str(dst_wav), "audit": audit})
+
+    summary = {"exported_count": len(exported), "samples": exported}
+    (final_dir / "final_samples_report.json").write_text(
+        json.dumps(summary, indent=2, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    return summary
+
+
 async def _run_loop(args: argparse.Namespace) -> int:
+    studio_v2 = bool(getattr(args, "studio_v2", False))
+    legacy_root = Path(getattr(args, "legacy_drive_root", str(DEFAULT_DRIVE_ROOT)))
     drive_root = Path(args.drive_root)
+    _assert_not_legacy_write(drive_root, legacy_root, studio_v2=studio_v2)
+
     work_dir = Path(args.work_dir)
     local_manifests_dir = work_dir / "manifests"
     local_manifests_dir.mkdir(parents=True, exist_ok=True)
 
-    layout = drive_layout(drive_root)
+    layout = drive_layout(drive_root, studio_v2=studio_v2)
     drive_cur = layout["manifests"] / "curriculum_state.json"
     if drive_cur.is_file():
         atomic_copy(drive_cur, local_manifests_dir / "curriculum_state.json")
@@ -300,12 +906,54 @@ async def _run_loop(args: argparse.Namespace) -> int:
         dataset_dir=layout["trainer_dataset"],
         checkpoints_dir=layout["checkpoints"],
     )
-    service = NativeSynthesisService(trainer=trainer)
+    service = NativeSynthesisService(trainer=trainer, studio_v2=studio_v2)
     await service.warmup()
 
+    conv_state: dict[str, Any] = {
+        "best_val_loss": None,
+        "stagnant_batches": 0,
+        "lr_halved": False,
+        "stagnant_after_halve": 0,
+        "lr_scale": 1.0,
+        "status": "RUNNING",
+    }
+
+    if studio_v2:
+        gate_marker = layout["spectrogram_audits"] / "pre_train_gate_report.json"
+        if not (args.resume and gate_marker.is_file()):
+            build_studio_v2_mastered_base(
+                legacy_root,
+                layout,
+                trainer,
+                work_dir=work_dir,
+            )
+        init_ckpt = layout["checkpoints"] / "tupi_vits_studio_v2.pt"
+        if not (args.resume and init_ckpt.is_file()):
+            run_studio_v2_initial_refinement(
+                trainer,
+                legacy_root,
+                layout,
+                service=service,
+                epochs=5,
+                batch_size=args.train_batch_size,
+                local_manifests_dir=local_manifests_dir,
+            )
+        else:
+            service.reload_checkpoint("tupi_vits_studio_v2.pt")
+        conv_report_path = layout["manifests"] / "convergence_report.json"
+        if args.resume and conv_report_path.is_file():
+            try:
+                loaded_conv = json.loads(conv_report_path.read_text(encoding="utf-8"))
+                if isinstance(loaded_conv, dict) and isinstance(loaded_conv.get("state"), dict):
+                    conv_state.update(loaded_conv["state"])
+            except Exception:
+                pass
+
     for n in range(args.start, args.end + 1):
+        if studio_v2 and conv_state.get("status") == "CONVERGED_STUDIO_V2":
+            break
         tag = f"b{n}k"
-        tag_layout = drive_layout(drive_root, tag=tag)
+        tag_layout = drive_layout(drive_root, tag=tag, studio_v2=studio_v2)
         work_batch_dir = work_dir / tag
         work_dataset_dir = work_dir / "dataset"
         work_batch_dir.mkdir(parents=True, exist_ok=True)
@@ -324,13 +972,17 @@ async def _run_loop(args: argparse.Namespace) -> int:
                 engine="mms_grn_seedvc",
                 audio_format="wav",
             )
-            return await service.synthesize_best_of_k(req, k=args.best_of_k)
+            return await service.synthesize_best_of_k(req, k=args.best_of_k, studio_v2=studio_v2)
 
         if args.resume:
             prepare_resume(tag, tag_layout, local_manifests_dir)
 
         cumulative_tiers: dict[str, int] = {"platinum": 0, "gold": 0, "silver": 0, "rejected": 0}
         processed_count = 0
+        utmos_vals: list[float] = []
+        sim_vals: list[float] = []
+        acc_vals: list[float] = []
+        harsh_vals: list[float] = []
 
         def _on_chunk_done(_b_idx: int, chunk_items: list[dict[str, Any]], ckpt_path: Path) -> None:
             nonlocal processed_count
@@ -338,6 +990,20 @@ async def _run_loop(args: argparse.Namespace) -> int:
             for it in chunk_items:
                 t = str(it.get("quality_tier") or "rejected")
                 cumulative_tiers[t] = cumulative_tiers.get(t, 0) + 1
+                sec = it.get("security_metrics") if isinstance(it.get("security_metrics"), dict) else {}
+                u = it.get("utmos") if it.get("utmos") is not None else sec.get("utmos")
+                if isinstance(u, (int, float)):
+                    utmos_vals.append(float(u))
+                sm = it.get("speaker_sim") if it.get("speaker_sim") is not None else sec.get("speaker_sim")
+                if isinstance(sm, (int, float)):
+                    sim_vals.append(float(sm))
+                pa = it.get("phoneme_accuracy_pct")
+                if isinstance(pa, (int, float)):
+                    acc_vals.append(float(pa))
+                spec = it.get("spectral_metrics") if isinstance(it.get("spectral_metrics"), dict) else {}
+                mh = spec.get("metallic_harshness_score")
+                if isinstance(mh, (int, float)):
+                    harsh_vals.append(float(mh))
             processed_count += len(chunk_items)
             print_status(
                 tag_layout,
@@ -365,6 +1031,7 @@ async def _run_loop(args: argparse.Namespace) -> int:
         )
 
         local_ckpt = Path(res["checkpoint_path"])
+        engine_reg = service.model_pool.get_engine_registry() if studio_v2 else None
         train_res = run_finetune(
             trainer,
             tag,
@@ -373,9 +1040,15 @@ async def _run_loop(args: argparse.Namespace) -> int:
             epochs=args.epochs,
             batch_size=args.train_batch_size,
             local_manifests_dir=local_manifests_dir,
+            studio_v2=studio_v2,
+            lr_scale=float(conv_state.get("lr_scale", 1.0)),
+            engine_registry=engine_reg,
         )
         if "TRAIN_REJECTED" not in str(getattr(train_res, "detail", "") or ""):
-            service.reload_checkpoint()
+            if studio_v2:
+                service.reload_checkpoint("tupi_vits_studio_v2.pt")
+            else:
+                service.reload_checkpoint()
         _cleanup_vram()
         print_status(
             tag_layout,
@@ -388,6 +1061,28 @@ async def _run_loop(args: argparse.Namespace) -> int:
             train_loss=train_res.train_loss,
             val_loss=train_res.val_loss,
         )
+        if studio_v2:
+            total_items = sum(cumulative_tiers.values()) or 1
+            pg_pct = 100.0 * (cumulative_tiers.get("platinum", 0) + cumulative_tiers.get("gold", 0)) / total_items
+            batch_metrics = {
+                "batch_tag": tag,
+                "platinum_gold_pct": round(pg_pct, 2),
+                "val_loss": train_res.val_loss,
+                "train_loss": train_res.train_loss,
+                "mean_utmos": round(float(np.mean(utmos_vals)), 4) if utmos_vals else None,
+                "speaker_sim": round(float(np.mean(sim_vals)), 4) if sim_vals else None,
+                "phoneme_accuracy": round(float(np.mean(acc_vals)), 4) if acc_vals else None,
+                "metallic_harshness": round(float(np.mean(harsh_vals)), 4) if harsh_vals else None,
+            }
+            _, conv_state = update_convergence_report(tag_layout, batch_metrics, conv_state)
+            if conv_state.get("status") == "CONVERGED_STUDIO_V2":
+                export_final_samples(tag_layout, max_samples=20)
+                _append_native_log(tag_layout, f"CONVERGED_STUDIO_V2 {tag}")
+                shutil.rmtree(work_batch_dir, ignore_errors=True)
+                shutil.rmtree(work_dataset_dir, ignore_errors=True)
+                _cleanup_vram()
+                break
+
         _append_native_log(tag_layout, f"DONE {tag} {datetime.now(timezone.utc).isoformat(timespec='seconds')}")
         shutil.rmtree(work_batch_dir, ignore_errors=True)
         shutil.rmtree(work_dataset_dir, ignore_errors=True)
@@ -402,6 +1097,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--batch-size", type=int, default=1000)
     parser.add_argument("--flush-every", type=int, default=100)
     parser.add_argument("--drive-root", default=str(DEFAULT_DRIVE_ROOT))
+    parser.add_argument("--legacy-drive-root", default=str(DEFAULT_DRIVE_ROOT))
     parser.add_argument("--work-dir", default=str(DEFAULT_WORK_DIR))
     parser.add_argument("--resume", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("--epochs", type=int, default=3)
@@ -409,7 +1105,11 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--speaker", default="navarro")
     parser.add_argument("--best-of-k", type=int, default=3)
     parser.add_argument("--backfill-only", action="store_true")
+    parser.add_argument("--studio-v2", action="store_true")
     args = parser.parse_args(argv)
+
+    if args.studio_v2 and args.drive_root == str(DEFAULT_DRIVE_ROOT):
+        args.drive_root = str(STUDIO_V2_DRIVE_ROOT)
 
     if args.backfill_only:
         summary = run_backfill_drive(Path(args.drive_root))

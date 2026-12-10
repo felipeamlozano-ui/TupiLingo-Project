@@ -145,7 +145,13 @@ class TrainTupiModelRequest(BaseModel):
     shuffle_seed: int = 1337
     real_repeat: int = Field(default=3, ge=1, le=10)
     val_fraction: float = Field(default=0.10, ge=0.0, le=0.5)
+    min_val_samples: int = Field(default=0, ge=0)
+    include_tiers: Optional[list[str]] = None
+    weight_decay: float = Field(default=0.0, ge=0.0, le=1.0)
+    lr_scale: float = Field(default=1.0, gt=0.0, le=10.0)
+    master_val_audio: bool = False
     checkpoint_name: str = "tupi_vits_api_v1.pt"
+    best_checkpoint_name: Optional[str] = None
     use_fp16: bool = True
     min_samples: int = Field(default=1, ge=1)
 

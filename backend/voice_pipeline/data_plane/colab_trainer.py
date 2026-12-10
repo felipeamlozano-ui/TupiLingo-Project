@@ -80,12 +80,40 @@ def is_holdout_key(key: str, val_fraction: float) -> bool:
     return bucket < int(round(val_fraction * 10000))
 
 
+def _master_waveform_16k(samples: np.ndarray, sample_rate: int = 16000) -> np.ndarray:
+    """Apply Studio v2 audio mastering to a 16 kHz mono float32 waveform if available."""
+    try:
+        from voice_pipeline.audio import audio_mastering as _am  # type: ignore[import-not-found]
+    except Exception:
+        return samples
+    for fn_name in ("master_audio", "master_waveform", "apply_mastering"):
+        fn = getattr(_am, fn_name, None)
+        if callable(fn):
+            try:
+                out = fn(samples, sample_rate=sample_rate)
+            except TypeError:
+                out = fn(samples, sample_rate)
+            arr = out[0] if isinstance(out, tuple) else out
+            return np.asarray(arr, dtype=np.float32)
+    return samples
+
+
 def build_training_pool(
     samples: list[dict[str, Any]],
     req: TrainTupiModelRequest,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, int]]:
-    """Filter eligible samples, split deterministic 10% hold-out, and replicate real anchors."""
+    """Filter eligible samples, split deterministic hold-out, and replicate real anchors."""
     eligible = [s for s in samples if is_trainable_sample(s)]
+    if req.include_tiers is not None:
+        allowed_tiers = {str(t).strip().lower() for t in req.include_tiers if str(t).strip()}
+        filtered: list[dict[str, Any]] = []
+        for s in eligible:
+            is_real = str(s.get("source_type") or "").strip().lower() == "real"
+            tier = "real" if is_real else str(s.get("quality_tier") or "").strip().lower()
+            if tier in allowed_tiers:
+                filtered.append(s)
+        eligible = filtered
+
     real_keys = {
         holdout_key(s)
         for s in eligible
@@ -116,6 +144,34 @@ def build_training_pool(
                 val_items.append(enriched)
         else:
             train_unique.append(enriched)
+
+    if req.min_val_samples > 0 and len(val_items) < req.min_val_samples:
+        candidate_keys: list[str] = []
+        seen_cand: set[str] = set()
+        for item in train_unique:
+            k = holdout_key(item)
+            if k and k not in real_keys and k not in val_keys and item["tier"] in ("platinum", "gold"):
+                if k not in seen_cand:
+                    seen_cand.add(k)
+                    candidate_keys.append(k)
+        candidate_keys.sort(key=lambda key: hashlib.sha256(key.encode("utf-8")).hexdigest())
+        for k in candidate_keys:
+            if len(val_items) >= req.min_val_samples:
+                break
+            moved = [
+                item
+                for item in train_unique
+                if holdout_key(item) == k and item["tier"] in ("platinum", "gold")
+            ]
+            if not moved or (len(train_unique) - len(moved) < 1):
+                continue
+            val_keys.add(k)
+            val_items.extend(moved)
+            train_unique = [
+                item
+                for item in train_unique
+                if not (holdout_key(item) == k and item["tier"] in ("platinum", "gold"))
+            ]
 
     train_unique.sort(key=lambda item: hashlib.sha256(holdout_key(item).encode("utf-8")).hexdigest())
     if req.max_samples is not None:
@@ -156,6 +212,7 @@ def build_param_groups(
     for param in model.parameters():
         param.requires_grad_(False)
 
+    lr_scale = float(getattr(req, "lr_scale", 1.0) or 1.0)
     groups: list[dict[str, Any]] = []
     if not freeze_text_and_duration:
         enc_params = []
@@ -166,7 +223,7 @@ def build_param_groups(
                     p.requires_grad_(True)
                     enc_params.append(p)
         if enc_params:
-            groups.append({"name": "encoder_duration", "params": enc_params, "lr": req.encoder_lr})
+            groups.append({"name": "encoder_duration", "params": enc_params, "lr": req.encoder_lr * lr_scale})
 
     dec_params = []
     for name in ("decoder", "flow"):
@@ -176,7 +233,7 @@ def build_param_groups(
                 p.requires_grad_(True)
                 dec_params.append(p)
     if dec_params:
-        groups.append({"name": "decoder_flow", "params": dec_params, "lr": req.decoder_lr})
+        groups.append({"name": "decoder_flow", "params": dec_params, "lr": req.decoder_lr * lr_scale})
 
     if not groups:
         all_params = []
@@ -184,7 +241,7 @@ def build_param_groups(
             p.requires_grad_(True)
             all_params.append(p)
         if all_params:
-            groups.append({"name": "fallback_all", "params": all_params, "lr": req.decoder_lr})
+            groups.append({"name": "fallback_all", "params": all_params, "lr": req.decoder_lr * lr_scale})
     return groups
 
 
@@ -592,6 +649,10 @@ class ColabTupiVITSTrainer:
                 "epochs": req.epochs,
                 "encoder_lr": req.encoder_lr,
                 "decoder_lr": req.decoder_lr,
+                "lr_scale": float(getattr(req, "lr_scale", 1.0) or 1.0),
+                "weight_decay": float(getattr(req, "weight_decay", 0.0) or 0.0),
+                "include_tiers": req.include_tiers,
+                "master_val_audio": bool(getattr(req, "master_val_audio", False)),
                 "freeze_text_and_duration": freeze,
                 "initial_loss": initial_loss,
                 "final_loss": final_loss,
@@ -604,8 +665,13 @@ class ColabTupiVITSTrainer:
                 import torch
 
                 torch.save(payload, ckpt_path)
+                if req.best_checkpoint_name:
+                    torch.save(payload, self.checkpoints_dir / req.best_checkpoint_name)
             except Exception:
-                ckpt_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+                serialized = json.dumps(payload, ensure_ascii=False, indent=2)
+                ckpt_path.write_text(serialized, encoding="utf-8")
+                if req.best_checkpoint_name:
+                    (self.checkpoints_dir / req.best_checkpoint_name).write_text(serialized, encoding="utf-8")
 
             self._latest_checkpoint = ckpt_path
             self._checkpoint_loaded = True
@@ -708,7 +774,12 @@ class ColabTupiVITSTrainer:
         target_epochs = 4 if (req.epochs == 3 and len(prepared) < 1500) else req.epochs
         param_groups = build_param_groups(model, req, freeze)
         trainable_params = [p for g in param_groups for p in g["params"]]
-        optimizer = torch.optim.AdamW(param_groups)
+        weight_decay = float(getattr(req, "weight_decay", 0.0) or 0.0)
+        lr_scale = float(getattr(req, "lr_scale", 1.0) or 1.0)
+        adamw_kwargs: dict[str, Any] = {}
+        if weight_decay > 0.0:
+            adamw_kwargs["weight_decay"] = weight_decay
+        optimizer = torch.optim.AdamW(param_groups, **adamw_kwargs)
         scheduler = (
             torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=max(1, target_epochs))
             if hasattr(torch.optim, "lr_scheduler")
@@ -783,6 +854,7 @@ class ColabTupiVITSTrainer:
             if prepared_val:
                 model.eval()
                 val_losses: list[float] = []
+                master_val = bool(getattr(req, "master_val_audio", False))
                 with torch.no_grad():
                     for text_input, target_wav, _is_real, _weight in prepared_val:
                         inputs = tokenizer(text_input, return_tensors="pt")
@@ -790,6 +862,11 @@ class ColabTupiVITSTrainer:
                         outputs = model(**inputs)
                         pred_wav = outputs.waveform.squeeze(0).float()
                         tgt_wav = target_wav.to(device=device, dtype=torch.float32)
+                        if master_val:
+                            pred_np = _master_waveform_16k(pred_wav.detach().cpu().numpy(), sample_rate=16000)
+                            tgt_np = _master_waveform_16k(tgt_wav.detach().cpu().numpy(), sample_rate=16000)
+                            pred_wav = torch.from_numpy(pred_np).to(device=device, dtype=torch.float32)
+                            tgt_wav = torch.from_numpy(tgt_np).to(device=device, dtype=torch.float32)
                         v_loss = _multires_stft_loss(pred_wav, tgt_wav, torch, reduction="mean")
                         if torch.isfinite(v_loss):
                             val_losses.append(float(v_loss.detach().cpu().item()))
@@ -811,6 +888,10 @@ class ColabTupiVITSTrainer:
                 "epochs_completed": epochs_completed,
                 "encoder_lr": req.encoder_lr,
                 "decoder_lr": req.decoder_lr,
+                "lr_scale": lr_scale,
+                "weight_decay": weight_decay,
+                "include_tiers": req.include_tiers,
+                "master_val_audio": bool(getattr(req, "master_val_audio", False)),
                 "freeze_text_and_duration": freeze,
                 "precision": fp_note,
                 "initial_loss": initial_loss,
@@ -821,11 +902,29 @@ class ColabTupiVITSTrainer:
             },
         }
         state_path = self.checkpoints_dir / "train_state.json"
+        prev_best: Optional[float] = None
+        if state_path.is_file():
+            try:
+                _prev_data = json.loads(state_path.read_text(encoding="utf-8"))
+                if isinstance(_prev_data.get("best_val_loss"), (int, float)):
+                    prev_best = float(_prev_data["best_val_loss"])
+            except Exception:
+                prev_best = None
         promoted = _should_promote_checkpoint(val_loss, len(prepared_val), state_path)
         if promoted:
             cand_path = self.checkpoints_dir / "tupi_vits_candidate.pt"
             torch.save(ckpt_payload, cand_path)
             os.replace(cand_path, ckpt_path)
+            if req.best_checkpoint_name:
+                best_ckpt_path = self.checkpoints_dir / req.best_checkpoint_name
+                is_new_best = (
+                    not best_ckpt_path.is_file()
+                    or (val_loss is not None and (prev_best is None or float(val_loss) <= prev_best))
+                )
+                if is_new_best:
+                    best_cand = self.checkpoints_dir / f".tmp_{req.best_checkpoint_name}"
+                    torch.save(ckpt_payload, best_cand)
+                    os.replace(best_cand, best_ckpt_path)
             self._latest_checkpoint = ckpt_path
             self._checkpoint_loaded = True
             detail_msg = f"VITS fine-tuning completed ({fp_note})"

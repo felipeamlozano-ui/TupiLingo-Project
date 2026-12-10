@@ -40,8 +40,10 @@ class NativeSynthesisService:
         ground_truth_registry: Optional[TupiGroundTruthRegistry] = None,
         phonetic_compiler: Optional[TupiPhoneticCompiler] = None,
         phonetic_analyzer: Optional[AcousticPhoneticAnalyzer] = None,
+        studio_v2: bool = False,
     ) -> None:
         self.effective_mode = mode or settings.execution_mode
+        self.studio_v2 = bool(studio_v2)
         self.model_pool = model_pool or RTX5060ModelPool()
         if model_pool is None:
             self.model_pool.ensure_initialized(mode=self.effective_mode)
@@ -69,12 +71,16 @@ class NativeSynthesisService:
             )
             self.ensure_shared_registry()
 
-    def reload_checkpoint(self) -> bool:
+    def reload_checkpoint(self, checkpoint_name: Optional[str] = None) -> bool:
         """Force reload of the latest trained VITS checkpoint into mms_grn_direct."""
         if self.effective_mode not in _NEURAL_MODES:
             return False
         self.ensure_shared_registry()
-        ckpt_path = self.trainer.resolve_checkpoint_path()
+        ckpt_path = (
+            self.trainer.resolve_checkpoint_path(checkpoint_name)
+            if checkpoint_name
+            else self.trainer.resolve_checkpoint_path()
+        )
         if not ckpt_path.is_file():
             return False
         registry = self.model_pool.get_engine_registry()
@@ -307,12 +313,64 @@ class NativeSynthesisService:
         payload.update(diagnostics)
         return payload
 
+    def _apply_studio_v2_postprocess(
+        self,
+        audio_bytes: bytes,
+        audio_format: str,
+    ) -> tuple[bytes, int, float, Optional[dict[str, Any]]]:
+        """Apply Studio v2 audio mastering and spectrogram audit metrics on winning audio."""
+        decoded = self.audio_packager.decode(audio_bytes)
+        samples = decoded.samples
+        sr = int(decoded.sample_rate)
+
+        try:
+            from voice_pipeline.audio import audio_mastering as _am  # type: ignore[import-not-found]
+
+            for fn_name in ("master_audio", "master_waveform", "apply_mastering"):
+                fn = getattr(_am, fn_name, None)
+                if callable(fn):
+                    try:
+                        out = fn(samples, sample_rate=sr)
+                    except TypeError:
+                        out = fn(samples, sr)
+                    samples = out[0] if isinstance(out, tuple) else out
+                    break
+        except Exception:
+            pass
+
+        spectral_metrics: Optional[dict[str, Any]] = None
+        try:
+            from voice_pipeline.audio import spectrogram_auditor as _sa  # type: ignore[import-not-found]
+
+            for fn_name in ("audit_audio", "extract_spectral_metrics", "analyze_spectrogram", "audit_spectrogram"):
+                fn = getattr(_sa, fn_name, None)
+                if callable(fn):
+                    try:
+                        res = fn(samples, sample_rate=sr)
+                    except TypeError:
+                        res = fn(samples, sr)
+                    if isinstance(res, dict):
+                        spectral_metrics = res
+                    elif hasattr(res, "model_dump"):
+                        spectral_metrics = res.model_dump()
+                    elif hasattr(res, "__dict__"):
+                        spectral_metrics = dict(vars(res))
+                    break
+        except Exception:
+            spectral_metrics = None
+
+        mastered_bytes = self.audio_packager.encode(samples, sr, audio_format=audio_format)
+        duration_sec = float(len(samples) / sr) if sr > 0 else decoded.duration_sec
+        return mastered_bytes, sr, duration_sec, spectral_metrics
+
     async def synthesize_best_of_k(
         self,
         req: SynthesizeAndVerifyRequest,
         k: int = 3,
+        studio_v2: Optional[bool] = None,
     ) -> dict[str, Any]:
         """Generate up to `k` candidates, pick highest composite score, and record only winner."""
+        use_studio_v2 = self.studio_v2 if studio_v2 is None else bool(studio_v2)
         attempts = max(1, int(k))
         best_payload: Optional[dict[str, Any]] = None
         best_score = -1.0
@@ -355,6 +413,22 @@ class NativeSynthesisService:
         assert best_payload is not None
         if best_approved and best_payload.get("audio_b64"):
             audio_bytes = base64.b64decode(best_payload["audio_b64"])
+            sample_rate = int(best_payload.get("sample_rate") or 24000)
+            if use_studio_v2:
+                audio_bytes, sample_rate, duration_sec, spectral_metrics = await asyncio.to_thread(
+                    self._apply_studio_v2_postprocess,
+                    audio_bytes,
+                    req.audio_format,
+                )
+                best_payload["audio_b64"] = base64.b64encode(audio_bytes).decode("ascii")
+                best_payload["sample_rate"] = sample_rate
+                best_payload["duration_sec"] = round(duration_sec, 4)
+                best_payload["studio_v2_mastered"] = True
+                if spectral_metrics is not None:
+                    best_payload["spectral_metrics"] = spectral_metrics
+                    sec_metrics = best_payload.get("security_metrics")
+                    if isinstance(sec_metrics, dict):
+                        sec_metrics.setdefault("diagnostics", {})["spectral_metrics"] = spectral_metrics
             await asyncio.to_thread(
                 self.trainer.record_approved_sample,
                 req.id,
@@ -364,7 +438,7 @@ class NativeSynthesisService:
                 req.speaker_id,
                 audio_bytes,
                 req.audio_format,
-                int(best_payload.get("sample_rate") or 24000),
+                sample_rate,
             )
         best_payload["best_of_k"] = {
             "k": attempts,
