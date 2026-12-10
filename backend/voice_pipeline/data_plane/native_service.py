@@ -334,10 +334,27 @@ class NativeSynthesisService:
                         out = fn(samples, sample_rate=sr)
                     except TypeError:
                         out = fn(samples, sr)
-                    samples = out[0] if isinstance(out, tuple) else out
+                    if isinstance(out, tuple):
+                        samples = out[0]
+                        if len(out) > 1 and isinstance(out[1], dict) and out[1].get("sample_rate"):
+                            sr = int(out[1]["sample_rate"])
+                        else:
+                            sr = 16000
+                    else:
+                        samples = out
+                        sr = 16000
                     break
         except Exception:
             pass
+
+        if sr != 16000:
+            import math
+            import numpy as np
+            from scipy.signal import resample_poly
+
+            g = math.gcd(16000, sr)
+            samples = resample_poly(np.asarray(samples, dtype=np.float64), 16000 // g, sr // g)
+            sr = 16000
 
         spectral_metrics: Optional[dict[str, Any]] = None
         try:
@@ -362,9 +379,14 @@ class NativeSynthesisService:
         except Exception:
             spectral_metrics = None
 
-        mastered_bytes = self.audio_packager.encode(samples, sr, audio_format=audio_format)
-        duration_sec = float(len(samples) / sr) if sr > 0 else decoded.duration_sec
-        return mastered_bytes, sr, duration_sec, spectral_metrics
+        mastered_bytes = self.audio_packager.encode(
+            samples,
+            16000,
+            audio_format=audio_format,
+            bits_per_sample=16,
+        )
+        duration_sec = float(len(samples) / 16000.0)
+        return mastered_bytes, 16000, duration_sec, spectral_metrics
 
     async def synthesize_best_of_k(
         self,

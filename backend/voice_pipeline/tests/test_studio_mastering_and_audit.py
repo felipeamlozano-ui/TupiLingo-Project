@@ -454,3 +454,26 @@ def test_mastering_pcm16_16khz_no_nan_and_no_double_mastering(tmp_path: Path) ->
     assert is_already_mastered(audio_path=mast_wav) is True
     with pytest.raises(ValueError, match="already mastered"):
         master_audio_file(mast_wav, tmp_path / "mast_twice.wav")
+
+
+def test_native_service_studio_v2_postprocess_locks_16khz_pcm16(tmp_path: Path) -> None:
+    import io
+    import soundfile as sf
+    from voice_pipeline.data_plane.audio_packager import encode_wav_pcm
+    from voice_pipeline.data_plane.native_service import NativeSynthesisService
+
+    sig_24k = _synth_vowel_like(0.8, sr=24000)
+    wav_24k_bytes = encode_wav_pcm(sig_24k, 24000, bits_per_sample=16)
+
+    svc = NativeSynthesisService.__new__(NativeSynthesisService)
+    from voice_pipeline.data_plane.audio_packager import AudioPackager
+    svc.audio_packager = AudioPackager(sample_rate=16000, bits_per_sample=16, default_format="wav")
+
+    out_bytes, out_sr, dur_sec, spec_metrics = svc._apply_studio_v2_postprocess(wav_24k_bytes, "wav")
+    assert out_sr == 16000
+    assert dur_sec > 0.5
+    info = sf.info(io.BytesIO(out_bytes))
+    assert info.samplerate == 16000
+    assert info.channels == 1
+    assert info.subtype == "PCM_16"
+    assert spec_metrics is not None
