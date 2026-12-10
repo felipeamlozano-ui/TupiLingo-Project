@@ -518,12 +518,40 @@ def _ingest_legacy_sample(
         encoding="utf-8",
     )
 
+    val_sec = (meta.get("validation") or {}).get("security_metrics") or {}
+    val_diag_ir = (val_sec.get("diagnostics") or {}).get("phonetic_ir") or {}
+    ds_sample = meta.get("dataset_sample") or {}
+    coh = meta.get("coherence_metrics") or {}
+    text_tupi = str(
+        meta.get("raw_text")
+        or meta.get("text_tupi")
+        or meta.get("word")
+        or ds_sample.get("word")
+        or ""
+    ).strip()
+    guarani_bridge = str(
+        meta.get("guarani_bridge_text")
+        or meta.get("guarani_bridge")
+        or val_diag_ir.get("guarani_bridge_sequence")
+        or ""
+    ).strip()
+    ipa_expected = str(
+        meta.get("ipa_phonemes")
+        or meta.get("ipa_expected")
+        or meta.get("ipa")
+        or ds_sample.get("ipa")
+        or ""
+    ).strip()
+    phoneme_acc = meta.get("phoneme_accuracy_pct")
+    if phoneme_acc is None:
+        phoneme_acc = coh.get("phoneme_accuracy_pct") or ds_sample.get("phoneme_accuracy_pct")
+
     trainer.record_approved_sample(
         utterance_id=artifact_id,
-        text_tupi=str(meta.get("raw_text") or meta.get("text_tupi") or ""),
-        guarani_bridge=str(meta.get("guarani_bridge_text") or meta.get("guarani_bridge") or ""),
-        ipa_expected=str(meta.get("ipa_phonemes") or meta.get("ipa_expected") or ""),
-        speaker_id=str(meta.get("speaker_id") or "navarro"),
+        text_tupi=text_tupi,
+        guarani_bridge=guarani_bridge,
+        ipa_expected=ipa_expected,
+        speaker_id=str(meta.get("speaker_id") or ds_sample.get("speaker_id") or "navarro"),
         audio_bytes=mst_wav_path.read_bytes(),
         audio_format="wav",
         sample_rate=TARGET_SAMPLE_RATE,
@@ -531,7 +559,7 @@ def _ingest_legacy_sample(
     ann_row: dict[str, Any] = {
         "utterance_id": artifact_id,
         "quality_tier": "platinum" if tier == "real" else tier,
-        "phoneme_accuracy_pct": meta.get("phoneme_accuracy_pct"),
+        "phoneme_accuracy_pct": phoneme_acc,
         "excluded_from_training": False,
     }
     if tier == "real":
@@ -699,6 +727,61 @@ def build_studio_v2_mastered_base(
             )
             if ok:
                 counts[tier] += 1
+
+    # 2b. Read legacy trainer_dataset/manifest.jsonl (64 real Navarro + any missing platinum/gold)
+    leg_mf = legacy_root / "trainer_dataset" / "manifest.jsonl"
+    if leg_mf.is_file():
+        for raw_line in leg_mf.read_text(encoding="utf-8").splitlines():
+            if not raw_line.strip():
+                continue
+            try:
+                row = json.loads(raw_line)
+            except Exception:
+                continue
+            if not isinstance(row, dict) or row.get("excluded_from_training"):
+                continue
+            src_type = str(row.get("source_type") or "").strip().lower()
+            q_tier = str(row.get("quality_tier") or "").strip().lower()
+            tier = "real" if src_type == "real" else q_tier
+            if tier not in _STUDIO_V2_BASE_TIERS:
+                continue
+            aid = str(row.get("utterance_id") or row.get("sample_id") or "").strip()
+            if not aid or aid in existing_ids:
+                continue
+            ap = Path(str(row.get("audio_path") or ""))
+            if not ap.is_file():
+                cand = legacy_root / "trainer_dataset" / "audio" / ap.name
+                if cand.is_file():
+                    ap = cand
+                else:
+                    continue
+            ok = _ingest_legacy_sample(
+                artifact_id=aid,
+                tier=tier,
+                raw_wav_bytes=ap.read_bytes(),
+                meta=row,
+                layout=layout,
+                trainer=trainer,
+                ltas_profile=ltas_profile,
+                existing_ids=existing_ids,
+                work_raw_dir=work_raw_dir,
+                raw_paths_for_cmp=raw_paths_for_cmp,
+                mst_paths_for_cmp=mst_paths_for_cmp,
+                raw_meta_map=raw_meta_map,
+                is_b40k=False,
+            )
+            if ok:
+                counts[tier] += 1
+
+    # Fallback: build Navarro spectral profile from mastered_base/real if repo dir was absent
+    if (not navarro_spectral or not navarro_spectral.get("num_recordings")) and (layout["mastered_base"] / "real").is_dir():
+        try:
+            navarro_spectral = build_navarro_spectral_profile(
+                navarro_dir=layout["mastered_base"] / "real",
+                output_path=spectral_profile_path,
+            )
+        except Exception:
+            pass
 
     # 3. Generate pre_b41k_comparison.png + pre_b41k_spectral_report.json + 20-sample gate
     cmp_png = audits_dir / "pre_b41k_comparison.png"
