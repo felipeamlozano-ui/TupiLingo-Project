@@ -423,7 +423,11 @@ def _split_ipa_words(expected_ipa: str) -> tuple[list[list[str]], int]:
 
     import re
 
-    # Explicit word boundaries: double+ spaces, '|', or '/'
+    # Strip outer phonemic/phonetic slashes like "/kãuˈĩ ˈtaβa puˈpe/"
+    if text.startswith("/") and text.endswith("/") and text.count("/") == 2:
+        text = text[1:-1].strip()
+
+    # Explicit word boundaries: double+ spaces, '|', or internal '/'
     if re.search(r"(\s{2,}|\||/)", text):
         raw_words = [w.strip() for w in re.split(r"(?:\s{2,}|\||/)+", text) if w.strip()]
     else:
