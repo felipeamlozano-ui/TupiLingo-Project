@@ -10,9 +10,11 @@ import pytest
 from voice_pipeline.data_plane.colab_trainer import (
     ColabTupiVITSTrainer,
     _multires_stft_loss,
+    _should_promote_checkpoint,
     build_param_groups,
     build_training_pool,
     compute_loss_weight,
+    compute_val_split_hash,
     holdout_key,
     is_trainable_sample,
     weighted_mean_loss,
@@ -166,3 +168,111 @@ def test_trainer_mock_merged_manifests_and_annotate(tmp_path: Path) -> None:
     assert resp.tier_counts["real"] == 1
     assert resp.val_loss is not None
     assert resp.train_loss == resp.final_loss
+
+
+def test_holdout_key_canonical_stability_and_val_split_hash() -> None:
+    s1 = {"utterance_id": "u1", "quality_tier": "platinum", "text_tupi": "  Ka’a   pora! "}
+    s2 = {"utterance_id": "u1", "quality_tier": "platinum", "text_tupi": "ka'a pora"}
+    s3 = {
+        "utterance_id": "u1",
+        "quality_tier": "platinum",
+        "raw_text": "Ka’a pora!",
+        "text_tupi": "ka'a porang",
+    }
+    assert holdout_key(s1) == "ka'a pora"
+    assert holdout_key(s2) == "ka'a pora"
+    assert holdout_key(s3) == "ka'a pora"
+
+    val_a = [
+        {"utterance_id": "u1", "text_tupi": "aba"},
+        {"utterance_id": "u2", "text_tupi": "oka"},
+    ]
+    val_b = list(reversed(val_a))
+    assert compute_val_split_hash(val_a) == compute_val_split_hash(val_b)
+
+
+def test_prepare_items_tracks_skipped_by_reason(tmp_path: Path) -> None:
+    import io
+    import wave
+
+    ds_dir = tmp_path / "ds"
+    ckpt_dir = tmp_path / "ckpt"
+    audio_dir = ds_dir / "audio"
+    audio_dir.mkdir(parents=True)
+
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(16000)
+        wf.writeframes(b"\x01\x00" * 1600)
+    valid_wav = audio_dir / "ok.wav"
+    valid_wav.write_bytes(buf.getvalue())
+
+    zero_buf = io.BytesIO()
+    with wave.open(zero_buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(16000)
+        wf.writeframes(b"")
+    empty_wav = audio_dir / "empty.wav"
+    empty_wav.write_bytes(zero_buf.getvalue())
+
+    trainer = ColabTupiVITSTrainer(dataset_dir=ds_dir, checkpoints_dir=ckpt_dir)
+    items = [
+        {"utterance_id": "ok_1", "audio_path": str(valid_wav), "guarani_bridge": "ava"},
+        {"utterance_id": "miss_1", "audio_path": str(audio_dir / "missing.wav"), "guarani_bridge": "oka"},
+        {"utterance_id": "zero_1", "audio_path": str(empty_wav), "guarani_bridge": "ysy"},
+        {"utterance_id": "notext_1", "audio_path": str(valid_wav), "text_tupi": ""},
+    ]
+    prepared, stats = trainer._prepare_items_with_stats(items)
+    assert len(prepared) == 1
+    assert stats["pool_total"] == 4
+    assert stats["loaded_ok"] == 1
+    assert stats["samples_used"] == 1
+    assert stats["skipped_by_reason"] == {
+        "missing_audio_file": 1,
+        "zero_duration": 1,
+        "empty_text_input": 1,
+    }
+
+
+def test_evaluate_val_holdout_and_reload_train_state_studio_v2(tmp_path: Path) -> None:
+    ds_dir = tmp_path / "ds"
+    ckpt_dir = tmp_path / "ckpt"
+    ds_dir.mkdir(parents=True)
+
+    rows = [
+        {"utterance_id": f"syn_{i}", "quality_tier": "platinum", "text_tupi": f"word_{i}"}
+        for i in range(40)
+    ]
+    (ds_dir / "manifest.jsonl").write_text(
+        "\n".join(json.dumps(r) for r in rows) + "\n",
+        encoding="utf-8",
+    )
+
+    trainer = ColabTupiVITSTrainer(dataset_dir=ds_dir, checkpoints_dir=ckpt_dir)
+    req = TrainTupiModelRequest(
+        checkpoint_name="tupi_vits_studio_v2.pt",
+        val_fraction=0.15,
+        min_val_samples=10,
+    )
+    res = trainer.evaluate_val_holdout(req, mode="TEST_MOCK")
+    assert res["status"] == "evaluated"
+    assert res["val_samples"] >= 10
+    assert len(res["val_split_hash"]) == 64
+    assert not (ckpt_dir / "tupi_vits_studio_v2.pt").exists()
+
+    state_path = ckpt_dir / "train_state_studio_v2.json"
+    loaded = json.loads(state_path.read_text(encoding="utf-8"))
+    assert loaded["best_val_loss"] == pytest.approx(res["best_val_loss"])
+    assert loaded["val_samples"] == res["val_samples"]
+    assert loaded["val_split_hash"] == res["val_split_hash"]
+    assert loaded["recalibrated_at"] == res["recalibrated_at"]
+
+    assert _should_promote_checkpoint(0.25, loaded["val_samples"], state_path) is True
+    reloaded = json.loads(state_path.read_text(encoding="utf-8"))
+    assert reloaded["best_val_loss"] == pytest.approx(0.25)
+    assert reloaded["val_samples"] == res["val_samples"]
+    assert reloaded["val_split_hash"] == res["val_split_hash"]
+    assert reloaded["recalibrated_at"] == res["recalibrated_at"]

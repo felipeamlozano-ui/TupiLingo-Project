@@ -40,6 +40,8 @@ GLOTTAL_PAUSE_MIN_MS = 25.0
 MIN_ACTIVE_MS_PER_PHONEME = 60.0
 MIN_EXPECTED_DURATION_RATIO = 0.55
 MIN_WORDS_FOR_DURATION_FLOOR = 3
+MIN_TWO_WORD_SYLLABLES_FOR_DURATION_FLOOR = 6
+MIN_TWO_WORD_PHONEMES_FOR_DURATION_FLOOR = 12
 
 
 @dataclass
@@ -493,7 +495,14 @@ def evaluate_phrase_completeness(
     if expected_duration_ms is not None and expected_duration_ms > 0.0:
         duration_ratio = round(active_ms / float(expected_duration_ms), 4)
 
-    short_utterance_protected = (word_count < min_words_for_duration_floor) or (syllable_count <= 2)
+    is_long_two_word = (word_count == 2) and (
+        syllable_count >= MIN_TWO_WORD_SYLLABLES_FOR_DURATION_FLOOR
+        or n_exp >= MIN_TWO_WORD_PHONEMES_FOR_DURATION_FLOOR
+    )
+    short_utterance_protected = (
+        (word_count < min_words_for_duration_floor and not is_long_two_word)
+        or (syllable_count <= 2)
+    )
     duration_floor_failed = False
     fail_reasons: list[str] = []
 

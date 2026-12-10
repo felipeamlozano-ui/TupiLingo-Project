@@ -84,14 +84,28 @@ def compute_loss_weight(sample: dict[str, Any]) -> float:
     return min(1.0, max(0.0, weight))
 
 
+_HOLDOUT_EDGE_PUNCT_RE = re.compile(r'^[\s.,!?;:…"\'()\[\]{}«»—–\-]+|[\s.,!?;:…"\'()\[\]{}«»—–\-]+$')
+
+
 def holdout_key(sample: dict[str, Any]) -> str:
     """Deterministic grouping key so variants of the same word/phrase never split across train/val."""
     word_id = sample.get("word_id")
     if word_id is not None and str(word_id).strip():
         return str(word_id).strip()
-    raw = str(sample.get("text_tupi") or sample.get("text") or sample.get("raw_text") or "")
-    norm = unicodedata.normalize("NFC", raw).strip().lower()
-    return norm.rstrip(".,!?;:")
+    raw = str(sample.get("raw_text") or sample.get("text_tupi") or sample.get("text") or "")
+    norm = unicodedata.normalize("NFC", raw)
+    norm = norm.replace("’", "'").replace("‘", "'").replace("ʼ", "'").replace("`", "'").replace("´", "'")
+    norm = re.sub(r"\s+", " ", norm).strip().lower()
+    return _HOLDOUT_EDGE_PUNCT_RE.sub("", norm)
+
+
+def compute_val_split_hash(val_items: list[dict[str, Any]]) -> str:
+    """Compute a deterministic SHA-256 hash identifying the validation hold-out split."""
+    entries = sorted(
+        f"{holdout_key(item)}|{str(item.get('utterance_id') or item.get('sample_id') or '').strip()}"
+        for item in val_items
+    )
+    return hashlib.sha256("\n".join(entries).encode("utf-8")).hexdigest()
 
 
 def is_holdout_key(key: str, val_fraction: float) -> bool:
@@ -387,33 +401,45 @@ def _build_anchor_batches(
     return batches
 
 
+def _read_train_state(state_path: Path) -> dict[str, Any]:
+    if not state_path.is_file():
+        return {}
+    try:
+        data = json.loads(state_path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _write_train_state(state_path: Path, updates: dict[str, Any]) -> dict[str, Any]:
+    merged = _read_train_state(state_path)
+    merged.update(updates)
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = state_path.with_suffix(".json.tmp")
+    tmp_path.write_text(json.dumps(merged, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp_path, state_path)
+    return merged
+
+
 def _should_promote_checkpoint(
     val_loss: Optional[float],
     val_samples: int,
     state_path: Path,
 ) -> bool:
     """Promote candidate checkpoint only if val_loss does not regress >2% (when val_samples>=20)."""
-    best_val: Optional[float] = None
-    if state_path.is_file():
-        try:
-            data = json.loads(state_path.read_text(encoding="utf-8"))
-            if isinstance(data.get("best_val_loss"), (int, float)):
-                best_val = float(data["best_val_loss"])
-        except Exception:
-            best_val = None
+    data = _read_train_state(state_path)
+    best_val = float(data["best_val_loss"]) if isinstance(data.get("best_val_loss"), (int, float)) else None
 
     if val_loss is None or val_samples < 20:
         if val_loss is not None and (best_val is None or val_loss < best_val):
-            state_path.parent.mkdir(parents=True, exist_ok=True)
-            state_path.write_text(json.dumps({"best_val_loss": float(val_loss)}), encoding="utf-8")
+            _write_train_state(state_path, {"best_val_loss": float(val_loss)})
         return True
 
     if best_val is not None and float(val_loss) > best_val * 1.02:
         return False
 
     new_best = float(val_loss) if best_val is None else min(best_val, float(val_loss))
-    state_path.parent.mkdir(parents=True, exist_ok=True)
-    state_path.write_text(json.dumps({"best_val_loss": new_best}), encoding="utf-8")
+    _write_train_state(state_path, {"best_val_loss": new_best})
     return True
 
 
@@ -608,8 +634,10 @@ class ColabTupiVITSTrainer:
                 return cand
         return None
 
-    def _load_sample_waveform(self, item: dict[str, Any]) -> Optional[np.ndarray]:
-        """Load and validate a 16 kHz mono float32 waveform, logging exact path and failure reason."""
+    def _load_sample_waveform_with_reason(
+        self, item: dict[str, Any]
+    ) -> tuple[Optional[np.ndarray], Optional[str]]:
+        """Load and validate a 16 kHz mono float32 waveform, returning (waveform, skip_reason)."""
         uid = str(item.get("utterance_id") or item.get("sample_id") or "<unknown>").strip()
         raw_path = str(item.get("audio_path") or item.get("audio_filepath") or "").strip()
         audio_file = self._resolve_sample_audio_path(item)
@@ -619,7 +647,7 @@ class ColabTupiVITSTrainer:
                 uid,
                 raw_path,
             )
-            return None
+            return None, "missing_audio_file"
 
         try:
             decoded = decode_audio_bytes(audio_file.read_bytes())
@@ -637,7 +665,7 @@ class ColabTupiVITSTrainer:
                 reason,
                 err_msg,
             )
-            return None
+            return None, reason
 
         if decoded.samples.size == 0:
             logger.warning(
@@ -645,7 +673,7 @@ class ColabTupiVITSTrainer:
                 uid,
                 audio_file,
             )
-            return None
+            return None, "zero_duration"
 
         if not np.isfinite(decoded.samples).all():
             logger.warning(
@@ -653,7 +681,7 @@ class ColabTupiVITSTrainer:
                 uid,
                 audio_file,
             )
-            return None
+            return None, "non_finite_nan"
 
         wav_16k = _resample_to_16k(decoded.samples, decoded.sample_rate, target_sr=16000)
         if wav_16k.size == 0:
@@ -662,7 +690,7 @@ class ColabTupiVITSTrainer:
                 uid,
                 audio_file,
             )
-            return None
+            return None, "zero_duration_after_resample"
 
         if not np.isfinite(wav_16k).all():
             logger.warning(
@@ -670,9 +698,63 @@ class ColabTupiVITSTrainer:
                 uid,
                 audio_file,
             )
-            return None
+            return None, "non_finite_nan_after_resample"
 
+        return wav_16k, None
+
+    def _load_sample_waveform(self, item: dict[str, Any]) -> Optional[np.ndarray]:
+        """Load and validate a 16 kHz mono float32 waveform, logging exact path and failure reason."""
+        wav_16k, _ = self._load_sample_waveform_with_reason(item)
         return wav_16k
+
+    def _prepare_items_with_stats(
+        self,
+        items_list: list[dict[str, Any]],
+        torch_mod: Any = None,
+    ) -> tuple[list[tuple[str, Any, bool, float]], dict[str, Any]]:
+        """Decode waveforms and resolve text inputs while tracking skip reasons."""
+        g2p_fallback = None
+        out: list[tuple[str, Any, bool, float]] = []
+        skipped_by_reason: dict[str, int] = {}
+
+        for item in items_list:
+            wav_16k, skip_reason = self._load_sample_waveform_with_reason(item)
+            if wav_16k is None:
+                reason = skip_reason or "unknown_audio_error"
+                skipped_by_reason[reason] = skipped_by_reason.get(reason, 0) + 1
+                continue
+            text_input = str(item.get("guarani_bridge") or "").strip()
+            if not text_input:
+                raw_tupi = _optional_sanitize_tupi_text(
+                    str(item.get("text_tupi") or item.get("text") or "").strip()
+                )
+                if raw_tupi:
+                    if g2p_fallback is None:
+                        from voice_pipeline.control_plane.g2p.fst_compiler import TupiG2PCompiler
+
+                        g2p_fallback = TupiG2PCompiler()
+                    text_input = g2p_fallback.to_guarani_bridge(raw_tupi, "TUPI_CLASSICO") or raw_tupi
+            if not text_input:
+                uid = str(item.get("utterance_id") or item.get("sample_id") or "<unknown>").strip()
+                logger.warning(
+                    "Dataset loader skipped sample=%s path=%r reason=empty_text_input",
+                    uid,
+                    item.get("audio_path") or item.get("audio_filepath") or "",
+                )
+                skipped_by_reason["empty_text_input"] = skipped_by_reason.get("empty_text_input", 0) + 1
+                continue
+            is_real = str(item.get("source_type", "")).lower() == "real"
+            weight = float(item.get("loss_weight", 1.0))
+            wav_obj = torch_mod.from_numpy(wav_16k).float() if torch_mod is not None else wav_16k
+            out.append((text_input, wav_obj, is_real, weight))
+
+        stats = {
+            "pool_total": len(items_list),
+            "loaded_ok": len(out),
+            "skipped_by_reason": skipped_by_reason,
+            "samples_used": len(out),
+        }
+        return out, stats
 
     def get_status(self) -> dict[str, Any]:
         """Return trainer state, sample count, checkpoint metadata, and active device."""
@@ -808,41 +890,21 @@ class ColabTupiVITSTrainer:
             model = model.to(device)
 
         # Decode and prepare 16 kHz mono float32 waveforms
-        g2p_fallback = None
-
-        def _prepare_items(items_list: list[dict[str, Any]]) -> list[tuple[str, torch.Tensor, bool, float]]:
-            nonlocal g2p_fallback
-            out: list[tuple[str, torch.Tensor, bool, float]] = []
-            for item in items_list:
-                wav_16k = self._load_sample_waveform(item)
-                if wav_16k is None:
-                    continue
-                text_input = str(item.get("guarani_bridge") or "").strip()
-                if not text_input:
-                    raw_tupi = _optional_sanitize_tupi_text(
-                        str(item.get("text_tupi") or item.get("text") or "").strip()
-                    )
-                    if raw_tupi:
-                        if g2p_fallback is None:
-                            from voice_pipeline.control_plane.g2p.fst_compiler import TupiG2PCompiler
-
-                            g2p_fallback = TupiG2PCompiler()
-                        text_input = g2p_fallback.to_guarani_bridge(raw_tupi, "TUPI_CLASSICO") or raw_tupi
-                if not text_input:
-                    uid = str(item.get("utterance_id") or item.get("sample_id") or "<unknown>").strip()
-                    logger.warning(
-                        "Dataset loader skipped sample=%s path=%r reason=empty_text_input",
-                        uid,
-                        item.get("audio_path") or item.get("audio_filepath") or "",
-                    )
-                    continue
-                is_real = str(item.get("source_type", "")).lower() == "real"
-                weight = float(item.get("loss_weight", 1.0))
-                out.append((text_input, torch.from_numpy(wav_16k).float(), is_real, weight))
-            return out
-
-        prepared = _prepare_items(train_items)
-        prepared_val = _prepare_items(val_items)
+        prepared, train_prep_stats = self._prepare_items_with_stats(train_items, torch)
+        prepared_val, val_prep_stats = self._prepare_items_with_stats(val_items, torch)
+        val_split_hash = compute_val_split_hash(val_items)
+        logger.info(
+            "Training pool summary: pool_total=%d loaded_ok=%d skipped_by_reason=%s samples_used=%d | "
+            "val_pool_total=%d val_loaded_ok=%d val_skipped_by_reason=%s val_split_hash=%s",
+            train_prep_stats["pool_total"],
+            train_prep_stats["loaded_ok"],
+            json.dumps(train_prep_stats["skipped_by_reason"], sort_keys=True),
+            train_prep_stats["samples_used"],
+            val_prep_stats["pool_total"],
+            val_prep_stats["loaded_ok"],
+            json.dumps(val_prep_stats["skipped_by_reason"], sort_keys=True),
+            val_split_hash[:12],
+        )
 
         if len(prepared) < req.min_samples:
             resp = TrainTupiModelResponse(
@@ -974,8 +1036,12 @@ class ColabTupiVITSTrainer:
             "state_dict": {k: v.detach().cpu() for k, v in model.state_dict().items()},
             "meta": {
                 "mode": mode,
+                "pool_total": train_prep_stats["pool_total"],
+                "loaded_ok": train_prep_stats["loaded_ok"],
+                "skipped_by_reason": train_prep_stats["skipped_by_reason"],
                 "samples_used": len(prepared),
                 "val_samples": len(prepared_val),
+                "val_split_hash": val_split_hash,
                 "tier_counts": tier_counts,
                 "epochs_completed": epochs_completed,
                 "encoder_lr": req.encoder_lr,
@@ -1009,6 +1075,13 @@ class ColabTupiVITSTrainer:
             except Exception:
                 prev_best = None
         promoted = _should_promote_checkpoint(val_loss, len(prepared_val), state_path)
+        _write_train_state(
+            state_path,
+            {
+                "val_samples": len(prepared_val),
+                "val_split_hash": val_split_hash,
+            },
+        )
         if promoted:
             cand_path = self.checkpoints_dir / "tupi_vits_candidate.pt"
             torch.save(ckpt_payload, cand_path)
@@ -1063,3 +1136,111 @@ class ColabTupiVITSTrainer:
         )
         self._last_run = resp.model_dump()
         return resp
+
+    def evaluate_val_holdout(
+        self,
+        req: Optional[TrainTupiModelRequest] = None,
+        *,
+        checkpoint_name: Optional[str] = None,
+        checkpoint_path: Optional[Path] = None,
+        state_filename: str = "train_state_studio_v2.json",
+        engine_registry: Any = None,
+        mode: str = "REAL",
+    ) -> dict[str, Any]:
+        """Eval-only pass over val_holdout that recalibrates train_state without modifying weights."""
+        req = req or TrainTupiModelRequest()
+        ckpt_path = (
+            Path(checkpoint_path)
+            if checkpoint_path is not None
+            else self.resolve_checkpoint_path(checkpoint_name or req.checkpoint_name)
+        )
+        samples = self.list_samples()
+        _train_items, val_items, _tier_counts = build_training_pool(samples, req)
+        val_split_hash = compute_val_split_hash(val_items)
+
+        val_loss: Optional[float] = None
+        val_samples_count = len(val_items)
+
+        if mode in ("TEST_MOCK", "LAB_SYNTH"):
+            if val_items:
+                val_loss = round(1.25 * (0.7 ** req.epochs) * 1.05, 4)
+        else:
+            import torch
+            from transformers import AutoTokenizer, VitsModel
+
+            device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+            mms_engine = None
+            if engine_registry is not None:
+                engines_map = getattr(engine_registry, "_engines", None)
+                if isinstance(engines_map, dict):
+                    mms_engine = engines_map.get("mms_grn_direct")
+
+            model = getattr(mms_engine, "_model", None) if mms_engine is not None else None
+            tokenizer = getattr(mms_engine, "_tokenizer", None) if mms_engine is not None else None
+            if model is None or tokenizer is None:
+                model_id = settings.model_mms_guarani
+                tokenizer = AutoTokenizer.from_pretrained(model_id)
+                model = VitsModel.from_pretrained(model_id).to(device)
+            else:
+                model = model.to(device)
+
+            if ckpt_path.is_file():
+                payload = torch.load(ckpt_path, map_location=device)
+                if isinstance(payload, dict) and isinstance(payload.get("state_dict"), dict) and payload["state_dict"]:
+                    model.load_state_dict(payload["state_dict"], strict=False)
+
+            model.eval()
+            for param in model.parameters():
+                param.requires_grad_(False)
+
+            prepared_val, val_stats = self._prepare_items_with_stats(val_items, torch)
+            val_samples_count = len(prepared_val)
+            logger.info(
+                "Val hold-out evaluation: val_pool_total=%d val_loaded_ok=%d val_skipped_by_reason=%s val_split_hash=%s",
+                val_stats["pool_total"],
+                val_stats["loaded_ok"],
+                json.dumps(val_stats["skipped_by_reason"], sort_keys=True),
+                val_split_hash[:12],
+            )
+            if prepared_val:
+                val_losses: list[float] = []
+                master_val = bool(getattr(req, "master_val_audio", False))
+                with torch.no_grad():
+                    for text_input, target_wav, _is_real, _weight in prepared_val:
+                        inputs = tokenizer(text_input, return_tensors="pt")
+                        inputs = {k: v.to(device) for k, v in inputs.items()}
+                        outputs = model(**inputs)
+                        pred_wav = outputs.waveform.squeeze(0).float()
+                        tgt_wav = target_wav.to(device=device, dtype=torch.float32)
+                        if master_val:
+                            pred_np = _master_waveform_16k(pred_wav.detach().cpu().numpy(), sample_rate=16000)
+                            tgt_np = _master_waveform_16k(tgt_wav.detach().cpu().numpy(), sample_rate=16000)
+                            pred_wav = torch.from_numpy(pred_np).to(device=device, dtype=torch.float32)
+                            tgt_wav = torch.from_numpy(tgt_np).to(device=device, dtype=torch.float32)
+                        v_loss = _multires_stft_loss(pred_wav, tgt_wav, torch, reduction="mean")
+                        if torch.isfinite(v_loss):
+                            val_losses.append(float(v_loss.detach().cpu().item()))
+                if val_losses:
+                    val_loss = round(sum(val_losses) / len(val_losses), 6)
+
+        recalibrated_at = datetime.now(timezone.utc).isoformat()
+        state_path = self.checkpoints_dir / state_filename
+        state_updates: dict[str, Any] = {
+            "val_samples": val_samples_count,
+            "val_split_hash": val_split_hash,
+            "recalibrated_at": recalibrated_at,
+        }
+        if val_loss is not None:
+            state_updates["best_val_loss"] = float(val_loss)
+        merged_state = _write_train_state(state_path, state_updates)
+
+        return {
+            "status": "evaluated",
+            "best_val_loss": merged_state.get("best_val_loss"),
+            "val_loss": val_loss,
+            "val_samples": val_samples_count,
+            "val_split_hash": val_split_hash,
+            "recalibrated_at": recalibrated_at,
+            "state_path": str(state_path),
+            "checkpoint_path": str(ckpt_path),
+        }

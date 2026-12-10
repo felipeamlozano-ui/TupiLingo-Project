@@ -17,6 +17,9 @@ DEFAULT_CURRICULUM_STATE_PATH = (
 DEFAULT_MIN_PHONEME_ACC = 0.90
 DEFAULT_MIN_SPEAKER_SIM = 0.44
 DEFAULT_MIN_UTMOS = 3.50
+TIER_PLATINUM_MIN_ACC = 0.98
+TIER_GOLD_MIN_ACC = 0.95
+TIER_SILVER_MIN_ACC = 0.90
 MAX_PHONEME_ACC_CAP = 0.985
 MAX_SPEAKER_SIM_CAP = 0.48
 MAX_UTMOS_CAP = 3.65
@@ -80,9 +83,17 @@ def _get_field(item: Any, name: str, default: Any = None) -> Any:
 class AdaptiveCurriculumFilter:
     """Curriculum-based quality filter with monotonic auto-tightening, drift detection, and Best-of-K."""
 
-    def __init__(self, state_path: Optional[Union[str, Path]] = None) -> None:
+    def __init__(
+        self,
+        state_path: Optional[Union[str, Path]] = None,
+        *,
+        thresholds: Optional[CurriculumThresholds] = None,
+    ) -> None:
         self.state_path = Path(state_path) if state_path is not None else DEFAULT_CURRICULUM_STATE_PATH
-        self.state = self._load_or_init_state()
+        if thresholds is not None:
+            self.state = CurriculumState(thresholds=thresholds.model_copy())
+        else:
+            self.state = self._load_or_init_state()
 
     @property
     def run_index(self) -> int:
@@ -165,11 +176,11 @@ class AdaptiveCurriculumFilter:
         if utmos is not None and utmos < self.min_utmos:
             return "rejected"
 
-        if phoneme_acc >= 0.98:
+        if phoneme_acc >= TIER_PLATINUM_MIN_ACC:
             return "platinum"
-        if phoneme_acc >= 0.95:
+        if phoneme_acc >= TIER_GOLD_MIN_ACC:
             return "gold"
-        if phoneme_acc >= 0.90:
+        if phoneme_acc >= TIER_SILVER_MIN_ACC:
             return "silver"
         return "rejected"
 

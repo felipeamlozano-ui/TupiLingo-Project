@@ -11,11 +11,13 @@ import pytest
 from scipy import signal
 
 from voice_pipeline.audio.audio_mastering import (
+    STUDIO_V2_MASTERING_VERSION,
     TARGET_LUFS,
     TARGET_SAMPLE_RATE,
     TRAILING_POST_SPEECH_PAD_MS,
     TRUE_PEAK_LIMIT_DBTP,
     build_navarro_ltas_profile,
+    is_already_mastered,
     master_audio_file,
     master_waveform,
     measure_integrated_lufs,
@@ -348,3 +350,107 @@ def test_phrase_completeness_tail_deletion_and_duration_floor_with_bunker() -> N
     assert bunker_res.failed_gate == "GATE_2_PER"
     assert bunker_res.gate2 is not None
     assert bunker_res.gate2.completeness_passed is False
+
+
+def test_phrase_completeness_two_word_polysyllabic_truncated_vs_short_word() -> None:
+    sr = TARGET_SAMPLE_RATE
+    # "Ybyrapytanga retama." -> 2 words, 9 syllables (>= 6), 17 phonemes (>= 12)
+    yby_ipa = "ɨβɨɾapɨtãŋa  ɾetama"
+
+    # 1a. Truncated duration (< 50% expected & < 60 ms/phoneme) must FAIL even on 2 words
+    truncated_sig = _synth_vowel_like(0.55, sr=sr)
+    res_trunc = evaluate_phrase_completeness(
+        truncated_sig,
+        sr,
+        yby_ipa,
+        "ɨ β ɨ ɾ a p ɨ t ã ŋ a ɾ e t a m a",
+        expected_duration_ms=1300.0,
+    )
+    assert res_trunc.word_count == 2
+    assert res_trunc.short_utterance_protected is False
+    assert res_trunc.duration_floor_failed is True
+    assert res_trunc.duration_ratio is not None and res_trunc.duration_ratio < 0.50
+    assert res_trunc.passed is False
+
+    # 1b. Tail/last-word deletion on 2-word polysyllabic phrase must FAIL
+    good_sig = _synth_vowel_like(1.15, sr=sr)
+    res_tail = evaluate_phrase_completeness(
+        good_sig,
+        sr,
+        yby_ipa,
+        "ɨ β ɨ ɾ a p ɨ t ã ŋ",
+        expected_duration_ms=1300.0,
+    )
+    assert res_tail.passed is False
+    assert res_tail.tail_coverage_failed is True
+    assert res_tail.last_word_deleted is True
+
+    # 1c. Complete 2-word polysyllabic phrase with adequate duration must PASS
+    res_ok = evaluate_phrase_completeness(
+        good_sig,
+        sr,
+        yby_ipa,
+        "ɨ β ɨ ɾ a p ɨ t ã ŋ a ɾ e t a m a",
+        expected_duration_ms=1300.0,
+    )
+    assert res_ok.short_utterance_protected is False
+    assert res_ok.passed is True
+
+    # 2. Short 2-word phrase (< 6 syllables and < 12 phonemes) remains protected
+    short_two_sig = _synth_vowel_like(0.20, sr=sr)
+    res_short_two = evaluate_phrase_completeness(
+        short_two_sig, sr, "ka  tu", "k a t u", expected_duration_ms=600.0
+    )
+    assert res_short_two.word_count == 2
+    assert res_short_two.short_utterance_protected is True
+    assert res_short_two.duration_floor_failed is False
+    assert res_short_two.passed is True
+
+    # 3. Isolated 1-2 syllable word remains protected
+    isolated_sig = _synth_vowel_like(0.14, sr=sr)
+    res_iso = evaluate_phrase_completeness(
+        isolated_sig, sr, "s ɨ", "s ɨ", expected_duration_ms=400.0
+    )
+    assert res_iso.word_count == 1
+    assert res_iso.short_utterance_protected is True
+    assert res_iso.duration_floor_failed is False
+    assert res_iso.passed is True
+
+
+def test_mastering_pcm16_16khz_no_nan_and_no_double_mastering(tmp_path: Path) -> None:
+    import soundfile as sf
+
+    raw_sr = 22050
+    raw = _synth_vowel_like(0.6, sr=raw_sr)
+    mastered, meta = master_waveform(raw, raw_sr)
+
+    assert mastered.dtype == np.float32
+    assert np.all(np.isfinite(mastered))
+    assert meta["sample_rate"] == 16000
+    assert meta["studio_v2_mastered"] is True
+    assert meta["mastering_version"] == STUDIO_V2_MASTERING_VERSION
+    assert is_already_mastered(meta) is True
+
+    # Refuses double mastering when metadata from studio_v2 is passed
+    with pytest.raises(ValueError, match="already mastered"):
+        master_waveform(mastered, TARGET_SAMPLE_RATE, source_metadata=meta)
+
+    # File-level check: PCM_16, 16 kHz, no NaN, and sidecar JSON blocks double mastering
+    raw_wav = tmp_path / "raw_22k.wav"
+    mast_wav = tmp_path / "mast_16k.wav"
+    sf.write(str(raw_wav), raw, raw_sr, subtype="FLOAT")
+
+    file_meta = master_audio_file(raw_wav, mast_wav)
+    info = sf.info(str(mast_wav))
+    assert info.subtype == "PCM_16"
+    assert info.samplerate == 16000
+    assert info.channels == 1
+
+    loaded, loaded_sr = sf.read(str(mast_wav), dtype="float32")
+    assert loaded_sr == 16000
+    assert np.all(np.isfinite(loaded))
+
+    mast_wav.with_suffix(".json").write_text(json.dumps(file_meta), encoding="utf-8")
+    assert is_already_mastered(audio_path=mast_wav) is True
+    with pytest.raises(ValueError, match="already mastered"):
+        master_audio_file(mast_wav, tmp_path / "mast_twice.wav")

@@ -13,6 +13,7 @@ from scipy import signal
 
 TARGET_SAMPLE_RATE = 16000
 TARGET_LUFS = -20.0
+STUDIO_V2_MASTERING_VERSION = "studio_v2"
 TRUE_PEAK_LIMIT_DBTP = -1.0
 HPF_CUTOFF_HZ = 80.0
 HPF_ORDER = 4
@@ -439,6 +440,36 @@ def _condition_edges(
     return np.concatenate([pad, core, pad])
 
 
+def is_already_mastered(
+    metadata: Optional[dict[str, Any]] = None,
+    *,
+    audio_path: Optional[Path | str] = None,
+    version: str = STUDIO_V2_MASTERING_VERSION,
+) -> bool:
+    """Return True if metadata or a sibling JSON sidecar marks the audio as already mastered."""
+    if isinstance(metadata, dict):
+        meta_ver = metadata.get("mastering_version")
+        if meta_ver == version:
+            return True
+        if metadata.get("studio_v2_mastered") is True and meta_ver in (None, version):
+            return True
+        dsp_stats = metadata.get("dsp_stats")
+        if isinstance(dsp_stats, dict) and is_already_mastered(dsp_stats, version=version):
+            return True
+
+    if audio_path is not None:
+        sidecar = Path(audio_path).with_suffix(".json")
+        if sidecar.is_file():
+            try:
+                loaded = json.loads(sidecar.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                loaded = None
+            if isinstance(loaded, dict) and is_already_mastered(loaded, version=version):
+                return True
+
+    return False
+
+
 def master_waveform(
     samples: np.ndarray,
     sample_rate: int = TARGET_SAMPLE_RATE,
@@ -448,14 +479,24 @@ def master_waveform(
     true_peak_limit_dbtp: float = TRUE_PEAK_LIMIT_DBTP,
     pad_ms: float = EDGE_SILENCE_PAD_MS,
     trailing_post_speech_pad_ms: float = TRAILING_POST_SPEECH_PAD_MS,
+    source_metadata: Optional[dict[str, Any]] = None,
+    allow_remaster: bool = False,
 ) -> tuple[np.ndarray, dict[str, Any]]:
     """Apply full deterministic Studio v2 mastering chain and return (float32_16k, metadata)."""
+    if not allow_remaster and is_already_mastered(source_metadata):
+        raise ValueError(
+            f"Refusing double mastering: source metadata is already mastered with "
+            f"{STUDIO_V2_MASTERING_VERSION}. Provide raw unmastered source."
+        )
     x = _to_mono_16k_float64(samples, sample_rate)
     if x.size == 0:
         return np.zeros(0, dtype=np.float32), {
+            "sample_rate": TARGET_SAMPLE_RATE,
             "lufs": -120.0,
             "true_peak_dbtp": -120.0,
             "short_clip_fallback": False,
+            "studio_v2_mastered": True,
+            "mastering_version": STUDIO_V2_MASTERING_VERSION,
         }
 
     is_short_clip = len(x) < int(round(SHORT_CLIP_MIN_SEC * TARGET_SAMPLE_RATE))
@@ -527,6 +568,8 @@ def master_waveform(
         "edge_silence_pad_ms": max(EDGE_SILENCE_PAD_MS, pad_ms),
         "trailing_post_speech_pad_ms": trailing_post_speech_pad_ms,
         "short_clip_fallback": bool(is_short_clip),
+        "studio_v2_mastered": True,
+        "mastering_version": STUDIO_V2_MASTERING_VERSION,
     }
 
 
@@ -536,13 +579,25 @@ def master_audio_file(
     *,
     navarro_profile: Optional[dict[str, Any]] = None,
     target_lufs: float = TARGET_LUFS,
+    source_metadata: Optional[dict[str, Any]] = None,
+    allow_remaster: bool = False,
 ) -> dict[str, Any]:
     """Read WAV/FLAC, apply Studio v2 mastering, and write 16 kHz mono PCM_16 WAV."""
     src = Path(input_path)
     dst = Path(output_path)
+    if not allow_remaster and is_already_mastered(source_metadata, audio_path=src):
+        raise ValueError(
+            f"Refusing double mastering for {src}: audio/metadata is already mastered with "
+            f"{STUDIO_V2_MASTERING_VERSION}. Provide raw unmastered source."
+        )
     samples, sr = sf.read(str(src), dtype="float64")
     mastered, meta = master_waveform(
-        samples, sr, navarro_profile=navarro_profile, target_lufs=target_lufs
+        samples,
+        sr,
+        navarro_profile=navarro_profile,
+        target_lufs=target_lufs,
+        source_metadata=source_metadata,
+        allow_remaster=allow_remaster,
     )
     dst.parent.mkdir(parents=True, exist_ok=True)
     sf.write(str(dst), mastered, TARGET_SAMPLE_RATE, subtype="PCM_16")

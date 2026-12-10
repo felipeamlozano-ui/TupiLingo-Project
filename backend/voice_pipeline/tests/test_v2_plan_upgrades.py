@@ -10,7 +10,10 @@ from voice_pipeline.data_plane.colab_trainer import (
     build_training_pool,
 )
 from voice_pipeline.data_plane.native_service import NativeSynthesisService, SynthesizeAndVerifyRequest
-from voice_pipeline.phonetic_engine.verification.adaptive_filter import AdaptiveCurriculumFilter
+from voice_pipeline.phonetic_engine.verification.adaptive_filter import (
+    AdaptiveCurriculumFilter,
+    CurriculumThresholds,
+)
 from voice_pipeline.scripts.run_colab_native_loop import run_backfill_drive
 from voice_pipeline.scripts.upload_history_to_drive import sync_history_to_drive
 
@@ -77,11 +80,19 @@ def test_backfill_indexes_drive_approved_batches(tmp_path: Path) -> None:
     assert summary["platinum"] == 1
 
 
-def test_adaptive_filter_platinum_above_gold() -> None:
-    flt = AdaptiveCurriculumFilter()
+def test_adaptive_filter_platinum_above_gold(tmp_path: Path) -> None:
+    flt = AdaptiveCurriculumFilter(state_path=tmp_path / "curriculum_state.json")
     assert flt.classify_tier(0.99) == "platinum"
     assert flt.classify_tier(0.96) == "gold"
-    assert flt.classify_tier(0.91) == "rejected"
+    assert flt.classify_tier(0.91) == "silver"
+    assert flt.classify_tier(0.89) == "rejected"
+
+    tight = AdaptiveCurriculumFilter(
+        state_path=tmp_path / "curriculum_tight.json",
+        thresholds=CurriculumThresholds(min_phoneme_acc=0.932333),
+    )
+    assert tight.classify_tier(0.91) == "rejected"
+    assert tight.classify_tier(0.96) == "gold"
 
 
 def test_upload_history_sets_utterance_id_and_text_tupi(tmp_path: Path) -> None:
