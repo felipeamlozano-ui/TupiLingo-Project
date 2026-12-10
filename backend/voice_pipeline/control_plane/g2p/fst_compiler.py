@@ -14,6 +14,7 @@ from voice_pipeline.control_plane.g2p.phoneme_inventory import (
     get_inventory,
     tokenize_ipa,
 )
+from voice_pipeline.control_plane.text_sanitizer import sanitize_tupi_text
 from voice_pipeline.schemas import TupiVariant
 
 _ORAL_VOWELS: frozenset[str] = frozenset({"a", "e", "i", "o", "u", "ɨ"})
@@ -166,7 +167,7 @@ class TupiG2PCompiler:
         if variant not in ("TUPI_CLASSICO", "TUPI_REVITALIZADO"):
             raise ValueError(f"Variante Tupi inválida: {variant}")
 
-        normalized = unicodedata.normalize("NFC", text or "").strip()
+        normalized = sanitize_tupi_text(text or "", variant=variant).sanitized_text
         if not normalized:
             return ""
 
@@ -551,7 +552,8 @@ class TupiG2PCompiler:
         if is_ipa:
             converted = self._ipa_to_guarani_bridge(raw, variant)
         else:
-            converted = self._orthography_to_guarani_bridge(raw, variant)
+            sanitized_raw = sanitize_tupi_text(raw, variant=variant).sanitized_text
+            converted = self._orthography_to_guarani_bridge(sanitized_raw, variant)
 
         filtered = "".join(ch for ch in converted if ch in MMS_GRN_VOCAB)
         return re.sub(r"\s+", " ", filtered).strip()

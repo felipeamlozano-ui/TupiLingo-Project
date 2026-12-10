@@ -1,0 +1,19 @@
+{
+  "root_name": "TupiLingo Áudios (Organizado)",
+  "official_drive_root": "/content/drive/MyDrive/TupiLingo Áudios (Organizado)",
+  "root_id": "1YbqAztYXSK_r5J3998a62Zra-s9EYD3E",
+  "subfolders": {
+    "approved": "1qkr_g1yfMG_MkrsozokzLZEG3AaeOPV2",
+    "rejected": "1JsBM0YxsNO6kBSjFP5q8rY2IjlEBg3vb",
+    "manifests": "1AxFUms-4d6oDZHIDC8tL-wrkXJ2_GF6P"
+  },
+  "consolidated_paths": {
+    "references": "00_Referencias_Reais_Navarro",
+    "sessions": "01_Sessoes_Por_Lote",
+    "mastered_base": "02_Base_Masterizada_Studio_v2",
+    "checkpoints": "03_Checkpoints_VITS",
+    "audits": "04_Auditorias_Espectrograficas",
+    "manifests": "05_Manifests_e_Logs"
+  },
+  "account": "felipe.a.m.lozano@gmail.com"
+}

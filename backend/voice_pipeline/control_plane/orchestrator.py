@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import base64
-from typing import Any, Optional, Sequence
+from pathlib import Path
+from typing import Any, Optional, Sequence, Union
 
 import httpx
 
@@ -15,6 +16,11 @@ from voice_pipeline.control_plane.circuit_breaker import (
 )
 from voice_pipeline.control_plane.db_wal import AsyncWALCheckpointDB
 from voice_pipeline.control_plane.g2p.fst_compiler import TupiG2PCompiler
+from voice_pipeline.control_plane.text_sanitizer import (
+    SanitizationResult,
+    TupiTextSanitizer,
+    record_quarantine_entry,
+)
 from voice_pipeline.control_plane.webdataset_packager import WebDatasetPackager
 from voice_pipeline.schemas import (
     AudioFormat,
@@ -35,6 +41,8 @@ class PingPongVoiceOrchestrator:
         packager: WebDatasetPackager,
         circuit_breaker: Optional[BunkerCircuitBreaker] = None,
         g2p: Optional[TupiG2PCompiler] = None,
+        sanitizer: Optional[TupiTextSanitizer] = None,
+        quarantine_path: Optional[Union[Path, str]] = None,
         max_concurrency: int = 2,
         engine: Optional[EngineChoice] = None,
         audio_format: Optional[AudioFormat] = None,
@@ -47,19 +55,29 @@ class PingPongVoiceOrchestrator:
             min_batch_size=settings.circuit_breaker_min_batch_size,
         )
         self.g2p = g2p or TupiG2PCompiler()
+        self.sanitizer = sanitizer or TupiTextSanitizer()
+        self.quarantine_path: Path = (
+            Path(quarantine_path)
+            if quarantine_path is not None
+            else self.packager.output_dir / "corpus_quarantine.jsonl"
+        )
         self.max_concurrency: int = max(1, int(max_concurrency))
         self.engine: EngineChoice = engine or settings.synthesis_engine
         self.audio_format: AudioFormat = audio_format or settings.audio_output_format
         self._state_lock = asyncio.Lock()
 
-    def _prepare_item(self, item: UtteranceItem) -> UtteranceItem:
-        """Compile deterministic IPA, Guaraní bridge, and Kokoro NFD IPA when missing."""
+    def _prepare_item_with_sanitization(
+        self, item: UtteranceItem
+    ) -> tuple[UtteranceItem, SanitizationResult]:
+        """Sanitize raw text pre-G2P/pre-VITS and compile IPA, Guaraní bridge, and Kokoro IPA."""
+        san_res = self.sanitizer.sanitize_text(item.raw_text, variant=item.variant)
+        sanitized_text = san_res.sanitized_text
         ipa = (
             item.ipa_phonemes.strip()
             if item.ipa_phonemes and item.ipa_phonemes.strip()
-            else self.g2p.grapheme_to_ipa(item.raw_text, item.variant)
+            else self.g2p.grapheme_to_ipa(sanitized_text, item.variant)
         )
-        guarani_source = item.raw_text.strip() or ipa
+        guarani_source = sanitized_text or ipa
         guarani_bridge = (
             item.guarani_bridge_text.strip()
             if item.guarani_bridge_text and item.guarani_bridge_text.strip()
@@ -70,13 +88,20 @@ class PingPongVoiceOrchestrator:
             if item.kokoro_ipa_text and item.kokoro_ipa_text.strip()
             else self.g2p.to_kokoro_ipa(ipa, item.variant)
         )
-        return item.model_copy(
+        prepared = item.model_copy(
             update={
+                "raw_text": sanitized_text,
                 "ipa_phonemes": ipa,
                 "guarani_bridge_text": guarani_bridge,
                 "kokoro_ipa_text": kokoro_ipa,
             }
         )
+        return prepared, san_res
+
+    def _prepare_item(self, item: UtteranceItem) -> UtteranceItem:
+        """Compile deterministic IPA, Guaraní bridge, and Kokoro NFD IPA when missing."""
+        prepared, _ = self._prepare_item_with_sanitization(item)
+        return prepared
 
     async def process_utterance(
         self,
@@ -87,9 +112,50 @@ class PingPongVoiceOrchestrator:
         upsert: bool = True,
     ) -> dict[str, Any]:
         """Run single-pass `/synthesize_and_verify`, decode lossless audio, package & commit WAL."""
-        prepared = self._prepare_item(item)
+        prepared, san_res = self._prepare_item_with_sanitization(item)
         if upsert:
             await self.db.upsert_utterances([prepared])
+
+        if san_res.quarantined:
+            async with self._state_lock:
+                record_quarantine_entry(
+                    self.quarantine_path,
+                    utterance_id=item.id,
+                    original_text=item.raw_text,
+                    sanitized_text=san_res.sanitized_text,
+                    variant=item.variant,
+                    reasons=san_res.quarantine_reasons,
+                    flagged_tokens=san_res.flagged_tokens,
+                    metadata={
+                        "speaker_id": item.speaker_id,
+                        "chapter_id": item.chapter_id,
+                        "rag_id": item.rag_id,
+                    },
+                )
+            quarantine_diag: dict[str, Any] = {
+                "quarantined": True,
+                "quarantine_reasons": list(san_res.quarantine_reasons),
+                "flagged_tokens": list(san_res.flagged_tokens),
+                "original_raw_text": item.raw_text,
+                "sanitized_raw_text": san_res.sanitized_text,
+                "sanitization_rules": list(san_res.applied_rules),
+            }
+            await self.db.update_state(
+                item.id,
+                "GEMINI_REJECTED",
+                failed_gate=None,
+                reason=f"QUARANTINED: {', '.join(san_res.quarantine_reasons)}",
+                ipa_phonemes=prepared.ipa_phonemes,
+                diagnostics_json=quarantine_diag,
+            )
+            return {
+                "id": item.id,
+                "status": "QUARANTINED",
+                "quarantine_reasons": list(san_res.quarantine_reasons),
+                "flagged_tokens": list(san_res.flagged_tokens),
+                "original_raw_text": item.raw_text,
+                "sanitized_raw_text": san_res.sanitized_text,
+            }
 
         req = SynthesizeAndVerifyRequest(
             id=prepared.id,
@@ -118,6 +184,9 @@ class PingPongVoiceOrchestrator:
         verified = SynthesizeAndVerifyResponse.model_validate(resp.json())
 
         diagnostics_payload: dict[str, Any] = {
+            "original_raw_text": item.raw_text,
+            "sanitized_raw_text": prepared.raw_text,
+            "sanitization_rules": list(san_res.applied_rules),
             "guarani_bridge_text": prepared.guarani_bridge_text,
             "kokoro_ipa_text": prepared.kokoro_ipa_text,
             "prosody_tag": prepared.prosody_tag,
@@ -218,19 +287,19 @@ class PingPongVoiceOrchestrator:
         pending_work: list[tuple[int, UtteranceItem]] = []
         skipped = 0
 
-        for idx, item in enumerate(prepared_items):
-            existing = await self.db.get_utterance(item.id)
+        for idx, (orig_item, prep_item) in enumerate(zip(items, prepared_items)):
+            existing = await self.db.get_utterance(prep_item.id)
             if existing is not None and existing.get("status") == "APPROVED_PACKAGED":
                 skipped += 1
                 ordered_outcomes[idx] = {
-                    "id": item.id,
+                    "id": prep_item.id,
                     "status": "APPROVED_PACKAGED",
                     "shard_name": existing.get("shard_name"),
                     "engine_used": existing.get("engine_used") or "",
                     "skipped": True,
                 }
             else:
-                pending_work.append((idx, item))
+                pending_work.append((idx, orig_item))
 
         sem = asyncio.Semaphore(self.max_concurrency)
         halt_event = asyncio.Event()
@@ -275,6 +344,7 @@ class PingPongVoiceOrchestrator:
             1 for r in results if not r.get("skipped") and r.get("status") == "APPROVED_PACKAGED"
         )
         bunker_rejected = sum(1 for r in results if r.get("status") == "BUNKER_REJECTED")
+        quarantined = sum(1 for r in results if r.get("status") == "QUARANTINED")
         shards = sorted(
             {
                 str(r["shard_name"])
@@ -288,6 +358,7 @@ class PingPongVoiceOrchestrator:
             "approved": approved,
             "gemini_rejected": 0,
             "bunker_rejected": bunker_rejected,
+            "quarantined": quarantined,
             "skipped": skipped,
             "shards": shards,
             "results": results,

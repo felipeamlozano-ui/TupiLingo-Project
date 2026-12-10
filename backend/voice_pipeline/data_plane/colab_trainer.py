@@ -33,6 +33,28 @@ TIER_FLOOR_PCT = {"platinum": 98.0, "gold": 95.0, "silver": 93.2}
 _ANNOTATION_KEYS = ("quality_tier", "phoneme_accuracy_pct", "excluded_from_training")
 
 
+def _optional_sanitize_tupi_text(text: str) -> str:
+    """Apply voice_pipeline.control_plane.text_sanitizer if available, else return text unchanged."""
+    if not text:
+        return text
+    try:
+        from voice_pipeline.control_plane import text_sanitizer as _ts
+
+        for fn_name in ("sanitize_tupi_text", "sanitize_text", "normalize_tupi_text", "sanitize"):
+            fn = getattr(_ts, fn_name, None)
+            if callable(fn):
+                res = fn(text)
+                if isinstance(res, str):
+                    return res
+                if isinstance(res, dict) and isinstance(res.get("sanitized_text"), str):
+                    return res["sanitized_text"]
+                if hasattr(res, "sanitized_text") and isinstance(res.sanitized_text, str):
+                    return res.sanitized_text
+    except Exception:
+        pass
+    return text
+
+
 def is_trainable_sample(sample: dict[str, Any]) -> bool:
     """Return True only for real Navarro anchors or non-excluded platinum/gold/silver samples."""
     if sample.get("excluded_from_training") is True:
@@ -586,6 +608,72 @@ class ColabTupiVITSTrainer:
                 return cand
         return None
 
+    def _load_sample_waveform(self, item: dict[str, Any]) -> Optional[np.ndarray]:
+        """Load and validate a 16 kHz mono float32 waveform, logging exact path and failure reason."""
+        uid = str(item.get("utterance_id") or item.get("sample_id") or "<unknown>").strip()
+        raw_path = str(item.get("audio_path") or item.get("audio_filepath") or "").strip()
+        audio_file = self._resolve_sample_audio_path(item)
+        if audio_file is None:
+            logger.warning(
+                "Dataset loader skipped sample=%s path=%r reason=missing_audio_file",
+                uid,
+                raw_path,
+            )
+            return None
+
+        try:
+            decoded = decode_audio_bytes(audio_file.read_bytes())
+        except Exception as exc:
+            err_msg = str(exc)
+            reason = (
+                "zero_duration"
+                if "zero samples" in err_msg.lower()
+                else "incompatible_subtype_or_decode_error"
+            )
+            logger.warning(
+                "Dataset loader skipped sample=%s path=%s reason=%s detail=%s",
+                uid,
+                audio_file,
+                reason,
+                err_msg,
+            )
+            return None
+
+        if decoded.samples.size == 0:
+            logger.warning(
+                "Dataset loader skipped sample=%s path=%s reason=zero_duration",
+                uid,
+                audio_file,
+            )
+            return None
+
+        if not np.isfinite(decoded.samples).all():
+            logger.warning(
+                "Dataset loader skipped sample=%s path=%s reason=non_finite_nan",
+                uid,
+                audio_file,
+            )
+            return None
+
+        wav_16k = _resample_to_16k(decoded.samples, decoded.sample_rate, target_sr=16000)
+        if wav_16k.size == 0:
+            logger.warning(
+                "Dataset loader skipped sample=%s path=%s reason=zero_duration_after_resample",
+                uid,
+                audio_file,
+            )
+            return None
+
+        if not np.isfinite(wav_16k).all():
+            logger.warning(
+                "Dataset loader skipped sample=%s path=%s reason=non_finite_nan_after_resample",
+                uid,
+                audio_file,
+            )
+            return None
+
+        return wav_16k
+
     def get_status(self) -> dict[str, Any]:
         """Return trainer state, sample count, checkpoint metadata, and active device."""
         ckpt_path = self.resolve_checkpoint_path()
@@ -726,16 +814,14 @@ class ColabTupiVITSTrainer:
             nonlocal g2p_fallback
             out: list[tuple[str, torch.Tensor, bool, float]] = []
             for item in items_list:
-                audio_file = self._resolve_sample_audio_path(item)
-                if audio_file is None:
-                    continue
-                decoded = decode_audio_bytes(audio_file.read_bytes())
-                wav_16k = _resample_to_16k(decoded.samples, decoded.sample_rate, target_sr=16000)
-                if wav_16k.size == 0:
+                wav_16k = self._load_sample_waveform(item)
+                if wav_16k is None:
                     continue
                 text_input = str(item.get("guarani_bridge") or "").strip()
                 if not text_input:
-                    raw_tupi = str(item.get("text_tupi") or item.get("text") or "").strip()
+                    raw_tupi = _optional_sanitize_tupi_text(
+                        str(item.get("text_tupi") or item.get("text") or "").strip()
+                    )
                     if raw_tupi:
                         if g2p_fallback is None:
                             from voice_pipeline.control_plane.g2p.fst_compiler import TupiG2PCompiler
@@ -743,6 +829,12 @@ class ColabTupiVITSTrainer:
                             g2p_fallback = TupiG2PCompiler()
                         text_input = g2p_fallback.to_guarani_bridge(raw_tupi, "TUPI_CLASSICO") or raw_tupi
                 if not text_input:
+                    uid = str(item.get("utterance_id") or item.get("sample_id") or "<unknown>").strip()
+                    logger.warning(
+                        "Dataset loader skipped sample=%s path=%r reason=empty_text_input",
+                        uid,
+                        item.get("audio_path") or item.get("audio_filepath") or "",
+                    )
                     continue
                 is_real = str(item.get("source_type", "")).lower() == "real"
                 weight = float(item.get("loss_weight", 1.0))
@@ -901,7 +993,13 @@ class ColabTupiVITSTrainer:
                 "created_at": datetime.now(timezone.utc).isoformat(),
             },
         }
-        state_path = self.checkpoints_dir / "train_state.json"
+        state_filename = (
+            "train_state_studio_v2.json"
+            if "studio_v2" in (req.checkpoint_name or "")
+            or "studio_v2" in (req.best_checkpoint_name or "")
+            else "train_state.json"
+        )
+        state_path = self.checkpoints_dir / state_filename
         prev_best: Optional[float] = None
         if state_path.is_file():
             try:

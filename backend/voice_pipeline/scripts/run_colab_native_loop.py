@@ -42,8 +42,9 @@ from voice_pipeline.scripts.run_colab_batch_1000 import (
     run_batch_1000,
 )
 
-DEFAULT_DRIVE_ROOT = Path("/content/drive/MyDrive/Tupi Áudios")
-STUDIO_V2_DRIVE_ROOT = Path("/content/drive/MyDrive/Tupi Áudios Studio v2")
+LEGACY_DRIVE_ROOT = Path("/content/drive/MyDrive/Tupi Áudios")
+DEFAULT_DRIVE_ROOT = Path("/content/drive/MyDrive/TupiLingo Áudios (Organizado)")
+STUDIO_V2_DRIVE_ROOT = DEFAULT_DRIVE_ROOT
 DEFAULT_WORK_DIR = Path("/content/work")
 _APPROVED_TIERS = frozenset({"platinum", "gold", "silver"})
 _STUDIO_V2_INCLUDE_TIERS = ["real", "platinum", "gold"]
@@ -67,9 +68,26 @@ def _assert_not_legacy_write(
     """Enforce strict Studio v2 isolation: never write inside the legacy Drive root."""
     if not studio_v2:
         return
-    leg = Path(legacy_root or DEFAULT_DRIVE_ROOT)
+    leg = Path(legacy_root or LEGACY_DRIVE_ROOT)
     if _is_subpath(dst, leg):
         raise PermissionError(f"Studio v2 strict isolation: refused write to legacy path {dst}")
+
+
+def validate_consolidated_drive_root(drive_root: Path) -> None:
+    """Fail explicitly (without creating empty folders) if required consolidated Drive paths are absent."""
+    root = Path(drive_root)
+    refs_dir = root / "00_Referencias_Reais_Navarro"
+    ckpt_file = root / "03_Checkpoints_VITS" / "tupi_vits_studio_v2.pt"
+    missing: list[str] = []
+    if not refs_dir.is_dir():
+        missing.append(str(refs_dir))
+    if not ckpt_file.is_file():
+        missing.append(str(ckpt_file))
+    if missing:
+        raise FileNotFoundError(
+            "Anti-duplication lock: consolidated Drive root is missing required paths "
+            f"(refusing to create empty folders): {', '.join(missing)}"
+        )
 
 
 def drive_layout(
@@ -78,27 +96,39 @@ def drive_layout(
     *,
     studio_v2: bool = False,
 ) -> dict[str, Path]:
-    """Ensure and return the Google Drive directory layout."""
+    """Ensure and return the consolidated Google Drive directory layout."""
     root = Path(drive_root)
     layout: dict[str, Path] = {
         "root": root,
-        "batches": root / "batches",
-        "manifests": root / "manifests",
-        "checkpoints": root / "checkpoints",
-        "trainer_dataset": root / "trainer_dataset",
-        "logs": root / "logs",
+        "references": root / "00_Referencias_Reais_Navarro",
+        "batches": root / "01_Sessoes_Por_Lote",
+        "trainer_dataset": root / "02_Base_Masterizada_Studio_v2",
+        "checkpoints": root / "03_Checkpoints_VITS",
+        "spectrogram_audits": root / "04_Auditorias_Espectrograficas",
+        "manifests": root / "05_Manifests_e_Logs",
+        "logs": root / "05_Manifests_e_Logs",
     }
     if studio_v2:
-        layout["mastered_base"] = root / "mastered_base"
+        layout["mastered_base"] = root / "02_Base_Masterizada_Studio_v2"
         layout["mastered_real"] = layout["mastered_base"] / "real"
         layout["mastered_platinum"] = layout["mastered_base"] / "platinum"
         layout["mastered_gold"] = layout["mastered_base"] / "gold"
-        layout["spectrogram_audits"] = root / "spectrogram_audits"
         layout["final_samples"] = layout["spectrogram_audits"] / "final_samples"
     if tag:
-        layout["approved"] = layout["batches"] / tag / "approved"
-        layout["rejected"] = layout["batches"] / tag / "rejected"
-    for p in layout.values():
+        if studio_v2:
+            session_tag = tag if tag.endswith("_studio_v2") else f"{tag}_studio_v2"
+            session_dir = layout["batches"] / session_tag
+            layout["approved"] = session_dir / "aprovados"
+            layout["approved_platinum"] = layout["approved"] / "platinum"
+            layout["approved_gold"] = layout["approved"] / "gold"
+            layout["approved_silver"] = layout["approved"] / "silver"
+            layout["rejected"] = session_dir / "rejeitados"
+        else:
+            layout["approved"] = layout["batches"] / tag / "approved"
+            layout["rejected"] = layout["batches"] / tag / "rejected"
+    for key, p in layout.items():
+        if key == "references":
+            continue
         p.mkdir(parents=True, exist_ok=True)
     return layout
 
@@ -150,11 +180,15 @@ def flush_chunk(
     local_ckpt: Path,
     layout: dict[str, Path],
 ) -> dict[str, int]:
-    """Flush generated wav/json to Drive approved/ or rejected/ and clean local files."""
-    approved_dir = layout["batches"] / tag / "approved"
-    rejected_dir = layout["batches"] / tag / "rejected"
+    """Flush generated wav/json to Drive approved/ (or tier-split aprovados/) or rejected/."""
+    has_tier_dirs = "approved_platinum" in layout
+    approved_dir = layout.get("approved") or (layout["batches"] / tag / "approved")
+    rejected_dir = layout.get("rejected") or (layout["batches"] / tag / "rejected")
     approved_dir.mkdir(parents=True, exist_ok=True)
     rejected_dir.mkdir(parents=True, exist_ok=True)
+    if has_tier_dirs:
+        for tier_key in ("approved_platinum", "approved_gold", "approved_silver"):
+            layout[tier_key].mkdir(parents=True, exist_ok=True)
 
     counts = {"approved": 0, "rejected": 0}
     to_remove: list[Path] = []
@@ -164,11 +198,15 @@ def flush_chunk(
         artifact_id = str(item.get("artifact_id") or "").strip()
         if not artifact_id:
             continue
+        tier = str(item.get("quality_tier") or "").strip().lower()
         is_approved = (
             not bool(item.get("excluded_from_training"))
-            and str(item.get("quality_tier") or "") in _APPROVED_TIERS
+            and tier in _APPROVED_TIERS
         )
-        dst_dir = approved_dir if is_approved else rejected_dir
+        if is_approved and has_tier_dirs:
+            dst_dir = layout.get(f"approved_{tier}") or (approved_dir / tier)
+        else:
+            dst_dir = approved_dir if is_approved else rejected_dir
         copied_any = False
         for ext in (".wav", ".json"):
             src = work_batch_dir / f"{artifact_id}{ext}"
@@ -330,7 +368,11 @@ def run_backfill_drive(drive_root: Path) -> dict[str, int]:
     indexed_approved = 0
     batches_dir = layout["batches"]
     if batches_dir.is_dir():
-        for json_path in sorted(batches_dir.glob("b*k/approved/*.json")):
+        json_files = sorted(
+            list(batches_dir.glob("b*k_studio_v2/aprovados/*/*.json"))
+            + list(batches_dir.glob("b*k/approved/*.json"))
+        )
+        for json_path in json_files:
             wav_path = json_path.with_suffix(".wav")
             if not wav_path.is_file():
                 continue
@@ -932,9 +974,11 @@ def export_final_samples(layout: dict[str, Path], max_samples: int = 20) -> dict
 
     candidates: list[Path] = []
     if layout["batches"].is_dir():
-        candidates = sorted(layout["batches"].glob("b*k/approved/*.wav"), reverse=True)
-    if not candidates and (layout.get("mastered_base") or layout["root"] / "mastered_base").is_dir():
-        mb = layout.get("mastered_base") or (layout["root"] / "mastered_base")
+        candidates = sorted(layout["batches"].glob("b*k_studio_v2/aprovados/*/*.wav"), reverse=True)
+        if not candidates:
+            candidates = sorted(layout["batches"].glob("b*k/approved/*.wav"), reverse=True)
+    if not candidates and (layout.get("mastered_base") or layout["root"] / "02_Base_Masterizada_Studio_v2").is_dir():
+        mb = layout.get("mastered_base") or (layout["root"] / "02_Base_Masterizada_Studio_v2")
         candidates = sorted(mb.glob("*/*.wav"), reverse=True)
 
     exported: list[dict[str, Any]] = []
@@ -972,9 +1016,10 @@ def export_final_samples(layout: dict[str, Path], max_samples: int = 20) -> dict
 
 async def _run_loop(args: argparse.Namespace) -> int:
     studio_v2 = bool(getattr(args, "studio_v2", False))
-    legacy_root = Path(getattr(args, "legacy_drive_root", str(DEFAULT_DRIVE_ROOT)))
+    legacy_root = Path(getattr(args, "legacy_drive_root", str(LEGACY_DRIVE_ROOT)))
     drive_root = Path(args.drive_root)
     _assert_not_legacy_write(drive_root, legacy_root, studio_v2=studio_v2)
+    validate_consolidated_drive_root(drive_root)
 
     work_dir = Path(args.work_dir)
     local_manifests_dir = work_dir / "manifests"
@@ -1180,7 +1225,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--batch-size", type=int, default=1000)
     parser.add_argument("--flush-every", type=int, default=100)
     parser.add_argument("--drive-root", default=str(DEFAULT_DRIVE_ROOT))
-    parser.add_argument("--legacy-drive-root", default=str(DEFAULT_DRIVE_ROOT))
+    parser.add_argument("--legacy-drive-root", default=str(LEGACY_DRIVE_ROOT))
     parser.add_argument("--work-dir", default=str(DEFAULT_WORK_DIR))
     parser.add_argument("--resume", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("--epochs", type=int, default=3)

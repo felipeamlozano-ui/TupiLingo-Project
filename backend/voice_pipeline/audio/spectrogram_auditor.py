@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import unicodedata
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Optional, Sequence
@@ -20,6 +21,10 @@ from voice_pipeline.audio.audio_mastering import (
     TARGET_SAMPLE_RATE,
     _to_mono_16k_float64,
 )
+from voice_pipeline.control_plane.g2p.phoneme_inventory import (
+    normalize_broad_ipa_tokens,
+    tokenize_ipa,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +37,9 @@ _DEFAULT_SPECTRAL_PROFILE_PATH = (
 
 PROSODIC_BREAK_MIN_MS = 180.0
 GLOTTAL_PAUSE_MIN_MS = 25.0
+MIN_ACTIVE_MS_PER_PHONEME = 60.0
+MIN_EXPECTED_DURATION_RATIO = 0.55
+MIN_WORDS_FOR_DURATION_FLOOR = 3
 
 
 @dataclass
@@ -57,6 +65,30 @@ class SpectralAuditResult:
     end_20ms_rms_db: float
     end_20ms_drop_db: float
     abrupt_end_cut: bool
+    active_speech_duration_ms: float = 0.0
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class PhraseCompletenessResult:
+    """End-of-phrase completeness gate result (tail phoneme coverage + active duration floor)."""
+
+    passed: bool
+    reason: str
+    word_count: int
+    expected_phoneme_count: int
+    recognized_phoneme_count: int
+    tail_deleted_count: int
+    last_word_deleted: bool
+    tail_coverage_failed: bool
+    active_duration_ms: float
+    ms_per_phoneme: float
+    expected_duration_ms: Optional[float]
+    duration_ratio: Optional[float]
+    duration_floor_failed: bool
+    short_utterance_protected: bool
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -274,6 +306,7 @@ def audit_waveform(
     f1, f2, f3, voiced_ratio, formant_score = _extract_formants_parselmouth(x, TARGET_SAMPLE_RATE)
     prosodic_breaks, max_sil_ms, glottal_pauses = _detect_internal_silences(x, TARGET_SAMPLE_RATE)
     end_rms_db, end_drop_db, abrupt_end = _detect_abrupt_end_cut(x, TARGET_SAMPLE_RATE)
+    active_ms = compute_active_speech_duration_ms(x, TARGET_SAMPLE_RATE)
 
     return SpectralAuditResult(
         duration_sec=round(duration_sec, 4),
@@ -295,6 +328,207 @@ def audit_waveform(
         end_20ms_rms_db=end_rms_db,
         end_20ms_drop_db=end_drop_db,
         abrupt_end_cut=abrupt_end,
+        active_speech_duration_ms=active_ms,
+    )
+
+
+def compute_active_speech_duration_ms(
+    samples: np.ndarray,
+    sample_rate: int = TARGET_SAMPLE_RATE,
+) -> float:
+    """Compute active speech duration (ms) using 10 ms RMS frames above -32 dB of 90th-pct RMS."""
+    x = _to_mono_16k_float64(samples, sample_rate)
+    if x.size == 0:
+        return 0.0
+    frame_len = max(1, int(round(0.010 * TARGET_SAMPLE_RATE)))
+    n_frames = len(x) // frame_len
+    if n_frames == 0:
+        return round((len(x) / float(TARGET_SAMPLE_RATE)) * 1000.0, 2) if float(np.max(np.abs(x))) > 1e-6 else 0.0
+    frames = x[: n_frames * frame_len].reshape(n_frames, frame_len)
+    rms = np.sqrt(np.mean(frames * frames, axis=1) + 1e-16)
+    speech_ref = float(np.percentile(rms, 90))
+    if speech_ref <= 1e-6:
+        return 0.0
+    thresh = speech_ref * (10.0 ** (-32.0 / 20.0))
+    active_frames = int(np.sum(rms >= thresh))
+    return round(active_frames * 10.0, 2)
+
+
+def _align_phoneme_tail_deletions(
+    expected_tokens: Sequence[str],
+    recognized_tokens: Sequence[str],
+) -> tuple[list[str], int]:
+    """Align expected vs recognized IPA tokens and count consecutive trailing deletions."""
+    n = len(expected_tokens)
+    m = len(recognized_tokens)
+    if n == 0:
+        return [], 0
+    if m == 0:
+        return ["DEL"] * n, n
+
+    dp = [[0.0] * (m + 1) for _ in range(n + 1)]
+    for i in range(1, n + 1):
+        dp[i][0] = float(i)
+    for j in range(1, m + 1):
+        dp[0][j] = float(j)
+
+    for i in range(1, n + 1):
+        exp_nfc = unicodedata.normalize("NFC", expected_tokens[i - 1])
+        for j in range(1, m + 1):
+            rec_nfc = unicodedata.normalize("NFC", recognized_tokens[j - 1])
+            sub_cost = 0.0 if exp_nfc == rec_nfc else 1.0
+            dp[i][j] = min(
+                dp[i - 1][j - 1] + sub_cost,
+                dp[i - 1][j] + 1.0,
+                dp[i][j - 1] + 1.0,
+            )
+
+    ops = ["DEL"] * n
+    i, j = n, m
+    while i > 0 or j > 0:
+        if i > 0 and j > 0:
+            exp_nfc = unicodedata.normalize("NFC", expected_tokens[i - 1])
+            rec_nfc = unicodedata.normalize("NFC", recognized_tokens[j - 1])
+            sub_cost = 0.0 if exp_nfc == rec_nfc else 1.0
+            if abs(dp[i][j] - (dp[i - 1][j - 1] + sub_cost)) < 1e-9:
+                ops[i - 1] = "MATCH" if sub_cost == 0.0 else "SUB"
+                i -= 1
+                j -= 1
+                continue
+        if i > 0 and abs(dp[i][j] - (dp[i - 1][j] + 1.0)) < 1e-9:
+            ops[i - 1] = "DEL"
+            i -= 1
+        else:
+            j -= 1
+
+    tail_deleted = 0
+    for op in reversed(ops):
+        if op == "DEL":
+            tail_deleted += 1
+        else:
+            break
+    return ops, tail_deleted
+
+
+_VOWEL_NUCLEI = frozenset(
+    {"a", "e", "i", "o", "u", "ɨ", "ã", "ẽ", "ĩ", "õ", "ũ", "ɨ̃", "ɛ", "ɔ", "ɐ", "ɑ", "ə", "ɪ", "ʊ"}
+)
+
+
+def _split_ipa_words(expected_ipa: str) -> tuple[list[list[str]], int]:
+    """Split expected IPA into word token lists and estimate syllable count."""
+    text = (expected_ipa or "").strip()
+    if not text:
+        return [], 0
+
+    import re
+
+    # Explicit word boundaries: double+ spaces, '|', or '/'
+    if re.search(r"(\s{2,}|\||/)", text):
+        raw_words = [w.strip() for w in re.split(r"(?:\s{2,}|\||/)+", text) if w.strip()]
+    else:
+        raw_words = [w.strip() for w in text.split() if w.strip()]
+
+    word_token_lists: list[list[str]] = []
+    for chunk in raw_words:
+        toks = normalize_broad_ipa_tokens(tokenize_ipa(chunk), nfc=True)
+        if toks:
+            word_token_lists.append(toks)
+
+    # If every space-separated chunk is a single phoneme (e.g. "k a t u"), treat as 1 phoneme-spaced utterance
+    if len(word_token_lists) > 1 and all(len(w) == 1 for w in word_token_lists) and not re.search(r"(\s{2,}|\||/)", text):
+        flat = [w[0] for w in word_token_lists]
+        word_token_lists = [flat]
+
+    all_tokens = [tok for w in word_token_lists for tok in w]
+    syllable_count = sum(1 for tok in all_tokens if unicodedata.normalize("NFC", tok) in _VOWEL_NUCLEI)
+    return word_token_lists, syllable_count
+
+
+def evaluate_phrase_completeness(
+    samples: np.ndarray,
+    sample_rate: int,
+    expected_ipa: str,
+    recognized_ipa_or_tokens: Optional[str | Sequence[str]] = None,
+    *,
+    expected_duration_ms: Optional[float] = None,
+    min_ms_per_phoneme: float = MIN_ACTIVE_MS_PER_PHONEME,
+    min_duration_ratio: float = MIN_EXPECTED_DURATION_RATIO,
+    min_words_for_duration_floor: int = MIN_WORDS_FOR_DURATION_FLOOR,
+) -> PhraseCompletenessResult:
+    """Mandatory end-of-phrase completeness gate: tail phoneme coverage & active duration floor."""
+    word_token_lists, syllable_count = _split_ipa_words(expected_ipa)
+
+    expected_tokens = [tok for word in word_token_lists for tok in word]
+    word_count = len(word_token_lists)
+    n_exp = len(expected_tokens)
+    last_word_len = len(word_token_lists[-1]) if word_token_lists else 0
+
+    recognized_tokens: list[str] = []
+    tail_deleted_count = 0
+    last_word_deleted = False
+    tail_coverage_failed = False
+
+    if recognized_ipa_or_tokens is not None:
+        if isinstance(recognized_ipa_or_tokens, str):
+            recognized_tokens = normalize_broad_ipa_tokens(tokenize_ipa(recognized_ipa_or_tokens), nfc=True)
+        else:
+            recognized_tokens = normalize_broad_ipa_tokens([str(t) for t in recognized_ipa_or_tokens], nfc=True)
+
+        if n_exp > 0:
+            _, tail_deleted_count = _align_phoneme_tail_deletions(expected_tokens, recognized_tokens)
+            last_word_deleted = (
+                (word_count >= 2 and last_word_len >= 1 and tail_deleted_count >= last_word_len)
+                or (word_count == 1 and len(recognized_tokens) == 0)
+            )
+            tail_coverage_failed = (n_exp >= 2 and tail_deleted_count >= 2) or last_word_deleted
+
+    active_ms = compute_active_speech_duration_ms(samples, sample_rate)
+    ms_per_phoneme = round(active_ms / float(n_exp), 2) if n_exp > 0 else 0.0
+    duration_ratio: Optional[float] = None
+    if expected_duration_ms is not None and expected_duration_ms > 0.0:
+        duration_ratio = round(active_ms / float(expected_duration_ms), 4)
+
+    short_utterance_protected = (word_count < min_words_for_duration_floor) or (syllable_count <= 2)
+    duration_floor_failed = False
+    fail_reasons: list[str] = []
+
+    if tail_coverage_failed:
+        if last_word_deleted:
+            fail_reasons.append(f"last_word_deleted (tail_deleted={tail_deleted_count}/{last_word_len})")
+        else:
+            fail_reasons.append(f"tail_phonemes_deleted={tail_deleted_count}")
+
+    if not short_utterance_protected and n_exp > 0:
+        if ms_per_phoneme < min_ms_per_phoneme:
+            duration_floor_failed = True
+            fail_reasons.append(f"active_ms_per_phoneme={ms_per_phoneme:.1f} (<{min_ms_per_phoneme:.1f})")
+        if duration_ratio is not None and duration_ratio < min_duration_ratio:
+            duration_floor_failed = True
+            fail_reasons.append(f"duration_ratio={duration_ratio:.3f} (<{min_duration_ratio:.2f})")
+
+    passed = not (tail_coverage_failed or duration_floor_failed)
+    reason = (
+        "PASS: "
+        + f"words={word_count}, tail_del={tail_deleted_count}, active={active_ms:.0f}ms ({ms_per_phoneme:.1f}ms/ph)"
+        if passed
+        else "FAIL: " + "; ".join(fail_reasons)
+    )
+    return PhraseCompletenessResult(
+        passed=passed,
+        reason=reason,
+        word_count=word_count,
+        expected_phoneme_count=n_exp,
+        recognized_phoneme_count=len(recognized_tokens),
+        tail_deleted_count=tail_deleted_count,
+        last_word_deleted=last_word_deleted,
+        tail_coverage_failed=tail_coverage_failed,
+        active_duration_ms=active_ms,
+        ms_per_phoneme=ms_per_phoneme,
+        expected_duration_ms=expected_duration_ms,
+        duration_ratio=duration_ratio,
+        duration_floor_failed=duration_floor_failed,
+        short_utterance_protected=short_utterance_protected,
     )
 
 

@@ -23,6 +23,8 @@ DEESSER_MAX_REDUCTION_DB = 3.0
 FADE_IN_MS = 10.0
 FADE_OUT_MS = 15.0
 EDGE_SILENCE_PAD_MS = 50.0
+TRAILING_POST_SPEECH_PAD_MS = 135.0
+SHORT_CLIP_MIN_SEC = 0.5
 
 STFT_N_FFT = 1024
 STFT_HOP_LENGTH = 256
@@ -392,8 +394,9 @@ def _condition_edges(
     fade_in_ms: float = FADE_IN_MS,
     fade_out_ms: float = FADE_OUT_MS,
     pad_ms: float = EDGE_SILENCE_PAD_MS,
+    trailing_post_speech_pad_ms: float = TRAILING_POST_SPEECH_PAD_MS,
 ) -> np.ndarray:
-    """Trim outer dead silence, apply 10 ms fade-in / 15 ms fade-out, and pad >=50 ms silence."""
+    """Trim outer dead silence, preserve 120-150 ms post-speech tail before fade-out, and pad >=50 ms silence."""
     if x.size == 0:
         return x
     peak = float(np.max(np.abs(x)))
@@ -404,13 +407,22 @@ def _condition_edges(
     # Trim only outer dead silence (< -55 dB of peak), preserving all internal pauses/glottal stops
     thresh = peak * (10.0 ** (-55.0 / 20.0))
     active = np.where(np.abs(x) >= thresh)[0]
+    trailing_n = max(0, int(round((trailing_post_speech_pad_ms / 1000.0) * sr)))
     if active.size == 0:
-        core = x.copy()
+        core = np.concatenate([x.copy(), np.zeros(trailing_n, dtype=np.float64)])
     else:
         margin = int(round(0.005 * sr))
         start = max(0, int(active[0]) - margin)
-        end = min(len(x), int(active[-1]) + 1 + margin)
-        core = x[start:end].copy()
+        speech_end = min(len(x), int(active[-1]) + 1 + margin)
+        # Preserve up to trailing_n samples of natural tail (e.g. glottal release) and zero-pad remainder
+        avail_tail = x[speech_end : speech_end + trailing_n]
+        if len(avail_tail) < trailing_n:
+            tail_buf = np.concatenate(
+                [avail_tail.copy(), np.zeros(trailing_n - len(avail_tail), dtype=np.float64)]
+            )
+        else:
+            tail_buf = avail_tail.copy()
+        core = np.concatenate([x[start:speech_end].copy(), tail_buf])
 
     n_in = min(len(core), int(round((fade_in_ms / 1000.0) * sr)))
     if n_in > 1:
@@ -435,11 +447,18 @@ def master_waveform(
     target_lufs: float = TARGET_LUFS,
     true_peak_limit_dbtp: float = TRUE_PEAK_LIMIT_DBTP,
     pad_ms: float = EDGE_SILENCE_PAD_MS,
+    trailing_post_speech_pad_ms: float = TRAILING_POST_SPEECH_PAD_MS,
 ) -> tuple[np.ndarray, dict[str, Any]]:
     """Apply full deterministic Studio v2 mastering chain and return (float32_16k, metadata)."""
     x = _to_mono_16k_float64(samples, sample_rate)
     if x.size == 0:
-        return np.zeros(0, dtype=np.float32), {"lufs": -120.0, "true_peak_dbtp": -120.0}
+        return np.zeros(0, dtype=np.float32), {
+            "lufs": -120.0,
+            "true_peak_dbtp": -120.0,
+            "short_clip_fallback": False,
+        }
+
+    is_short_clip = len(x) < int(round(SHORT_CLIP_MIN_SEC * TARGET_SAMPLE_RATE))
 
     # 1. DC offset removal + 4th-order Butterworth SOS HPF at 80 Hz
     x = x - float(np.mean(x))
@@ -454,36 +473,60 @@ def master_waveform(
     # 3. Soft dynamic de-esser on 4.5-7.5 kHz (max 3.0 dB)
     x, deesser_max_red_db = _apply_soft_deesser(x, navarro_profile, sr=TARGET_SAMPLE_RATE)
 
-    # 4. Edge conditioning (10 ms fade-in, 15 ms fade-out, >=50 ms clean silence padding)
-    x = _condition_edges(x, sr=TARGET_SAMPLE_RATE, pad_ms=max(EDGE_SILENCE_PAD_MS, pad_ms))
+    # 4. Edge conditioning (10 ms fade-in, 120-150 ms post-speech tail before 15 ms fade-out, >=50 ms silence pad)
+    x = _condition_edges(
+        x,
+        sr=TARGET_SAMPLE_RATE,
+        pad_ms=max(EDGE_SILENCE_PAD_MS, pad_ms),
+        trailing_post_speech_pad_ms=trailing_post_speech_pad_ms,
+    )
 
-    # 5. Integrated loudness normalization to -20.0 LUFS + True Peak limiter at -1.0 dBTP
-    lufs_before = measure_integrated_lufs(x, TARGET_SAMPLE_RATE)
-    if lufs_before > -90.0:
-        gain_db = target_lufs - lufs_before
-        x = x * (10.0 ** (gain_db / 20.0))
-        x = _apply_true_peak_limiter(x, limit_dbtp=true_peak_limit_dbtp, sr=TARGET_SAMPLE_RATE)
-        # One bounded trim pass if limiter pushed LUFS slightly below target with available headroom
-        lufs_mid = measure_integrated_lufs(x, TARGET_SAMPLE_RATE)
-        tp_mid = measure_true_peak_dbtp(x, oversample=4)
-        headroom_db = true_peak_limit_dbtp - tp_mid
-        if lufs_mid > -90.0 and abs(target_lufs - lufs_mid) > 0.15 and headroom_db > 0.05:
-            trim_db = min(headroom_db - 0.02, target_lufs - lufs_mid)
-            if trim_db > 0.0 or target_lufs < lufs_mid:
-                x = x * (10.0 ** (trim_db / 20.0))
+    # 5. Loudness normalization (-20.0 LUFS) with safe short-clip (< 0.5s) RMS fallback + True Peak limiter
+    if is_short_clip or len(x) < int(round(SHORT_CLIP_MIN_SEC * TARGET_SAMPLE_RATE)):
+        peak = float(np.max(np.abs(x))) if x.size else 0.0
+        if peak > 1e-8:
+            active_thresh = peak * (10.0 ** (-35.0 / 20.0))
+            active_samples = x[np.abs(x) >= active_thresh]
+            if active_samples.size == 0:
+                active_samples = x
+            rms = float(np.sqrt(np.mean(active_samples * active_samples)))
+            if rms > 1e-9:
+                rms_db = 20.0 * math.log10(rms)
+                gain_db = float(np.clip(target_lufs - rms_db, -36.0, 36.0))
+                x = x * (10.0 ** (gain_db / 20.0))
                 x = _apply_true_peak_limiter(x, limit_dbtp=true_peak_limit_dbtp, sr=TARGET_SAMPLE_RATE)
+    else:
+        lufs_before = measure_integrated_lufs(x, TARGET_SAMPLE_RATE)
+        if math.isfinite(lufs_before) and lufs_before > -90.0:
+            gain_db = float(np.clip(target_lufs - lufs_before, -36.0, 36.0))
+            x = x * (10.0 ** (gain_db / 20.0))
+            x = _apply_true_peak_limiter(x, limit_dbtp=true_peak_limit_dbtp, sr=TARGET_SAMPLE_RATE)
+            # One bounded trim pass if limiter pushed LUFS slightly below target with available headroom
+            lufs_mid = measure_integrated_lufs(x, TARGET_SAMPLE_RATE)
+            tp_mid = measure_true_peak_dbtp(x, oversample=4)
+            headroom_db = true_peak_limit_dbtp - tp_mid
+            if math.isfinite(lufs_mid) and lufs_mid > -90.0 and abs(target_lufs - lufs_mid) > 0.15 and headroom_db > 0.05:
+                trim_db = min(headroom_db - 0.02, target_lufs - lufs_mid)
+                if trim_db > 0.0 or target_lufs < lufs_mid:
+                    x = x * (10.0 ** (trim_db / 20.0))
+                    x = _apply_true_peak_limiter(x, limit_dbtp=true_peak_limit_dbtp, sr=TARGET_SAMPLE_RATE)
+
+    if not np.all(np.isfinite(x)):
+        x = np.nan_to_num(x, nan=0.0, posinf=0.0, neginf=0.0)
 
     out = np.asarray(x, dtype=np.float32)
     final_lufs = measure_integrated_lufs(out, TARGET_SAMPLE_RATE)
     final_tp = measure_true_peak_dbtp(out, oversample=4)
     return out, {
         "sample_rate": TARGET_SAMPLE_RATE,
-        "lufs": round(final_lufs, 3),
-        "true_peak_dbtp": round(final_tp, 3),
+        "lufs": round(final_lufs if math.isfinite(final_lufs) else -120.0, 3),
+        "true_peak_dbtp": round(final_tp if math.isfinite(final_tp) else -120.0, 3),
         "boxiness_eq_delta_db": eq_meta["boxiness_eq_delta_db"],
         "max_eq_abs_db": eq_meta["max_eq_abs_db"],
         "deesser_max_reduction_db": deesser_max_red_db,
         "edge_silence_pad_ms": max(EDGE_SILENCE_PAD_MS, pad_ms),
+        "trailing_post_speech_pad_ms": trailing_post_speech_pad_ms,
+        "short_clip_fallback": bool(is_short_clip),
     }
 
 
@@ -494,7 +537,7 @@ def master_audio_file(
     navarro_profile: Optional[dict[str, Any]] = None,
     target_lufs: float = TARGET_LUFS,
 ) -> dict[str, Any]:
-    """Read WAV/FLAC, apply Studio v2 mastering, and write 16 kHz mono PCM_16/FLOAT WAV."""
+    """Read WAV/FLAC, apply Studio v2 mastering, and write 16 kHz mono PCM_16 WAV."""
     src = Path(input_path)
     dst = Path(output_path)
     samples, sr = sf.read(str(src), dtype="float64")
@@ -502,7 +545,8 @@ def master_audio_file(
         samples, sr, navarro_profile=navarro_profile, target_lufs=target_lufs
     )
     dst.parent.mkdir(parents=True, exist_ok=True)
-    sf.write(str(dst), mastered, TARGET_SAMPLE_RATE, subtype="FLOAT")
+    sf.write(str(dst), mastered, TARGET_SAMPLE_RATE, subtype="PCM_16")
     meta["input_path"] = str(src)
     meta["output_path"] = str(dst)
+    meta["subtype"] = "PCM_16"
     return meta

@@ -75,6 +75,7 @@ class SecurityBunkerRunner:
         variant: str,
         *,
         engine_used: Optional[str] = None,
+        expected_duration_ms: Optional[float] = None,
     ) -> BunkerEvaluation:
         """Evaluate audio through all 5 gates and return full diagnostic BunkerEvaluation."""
         _ = variant
@@ -103,7 +104,15 @@ class SecurityBunkerRunner:
             )
 
         g1 = self.gate1.validate(audio_bytes, expected_ipa, decoded=decoded)
-        g2 = self.gate2.validate(audio_bytes, expected_ipa, decoded=decoded)
+        try:
+            g2 = self.gate2.validate(
+                audio_bytes,
+                expected_ipa,
+                decoded=decoded,
+                expected_duration_ms=expected_duration_ms,
+            )
+        except TypeError:
+            g2 = self.gate2.validate(audio_bytes, expected_ipa, decoded=decoded)
         g3 = self.gate3.evaluate(audio_bytes, decoded=decoded)
         g4 = self.gate4.verify(audio_bytes, speaker_id, decoded=decoded, engine_used=engine_used)
         g5 = self.gate5.inspect(audio_bytes, decoded=decoded)
@@ -160,6 +169,7 @@ class SecurityBunkerRunner:
         variant: str,
         *,
         engine_used: Optional[str] = None,
+        expected_duration_ms: Optional[float] = None,
     ) -> tuple[bool, Optional[str], SecurityMetrics]:
         """Evaluate audio through all 5 gates and return `(approved, failed_gate, metrics)`."""
         res = self.evaluate_detailed(
@@ -168,5 +178,6 @@ class SecurityBunkerRunner:
             speaker_id,
             variant,
             engine_used=engine_used,
+            expected_duration_ms=expected_duration_ms,
         )
         return res.approved, res.failed_gate, res.security_metrics

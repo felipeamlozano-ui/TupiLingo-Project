@@ -5,12 +5,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from math import gcd
 import threading
-from typing import Callable, Optional, Sequence
+from typing import Any, Callable, Optional, Sequence
 import unicodedata
 
 import numpy as np
 from scipy.signal import resample_poly
 
+from voice_pipeline.audio.spectrogram_auditor import evaluate_phrase_completeness
 from voice_pipeline.config import settings
 from voice_pipeline.control_plane.g2p.phoneme_inventory import (
     TUPI_EXCLUSIVE_PHONEMES,
@@ -93,6 +94,8 @@ class Gate2Result:
     recognized_tokens: list[str]
     recognized_ipa: str
     reason: str
+    completeness_passed: bool = True
+    phrase_completeness: Optional[dict[str, Any]] = None
 
 
 def _is_tupi_exclusive(token: str) -> bool:
@@ -506,6 +509,8 @@ class Gate2PhoneticValidator:
         audio_bytes: bytes,
         expected_ipa: str,
         decoded: Optional[DecodedAudio] = None,
+        *,
+        expected_duration_ms: Optional[float] = None,
     ) -> Gate2Result:
         """Compute raw CTC PER, physical Tupi landmarks, and hybrid Gate 2 score."""
         audio = decoded if decoded is not None else decode_audio_bytes(audio_bytes)
@@ -534,12 +539,21 @@ class Gate2PhoneticValidator:
             exclusive_weight=settings.bunker_tupi_exclusive_weight,
         )
 
+        completeness = evaluate_phrase_completeness(
+            audio.samples,
+            audio.sample_rate,
+            expected_ipa,
+            recognized_broad,
+            expected_duration_ms=expected_duration_ms,
+        )
+
         glottal_failed = glottal_score is not None and glottal_score < 0.25
         central_failed = central_score is not None and central_score < 0.30
         passed = (
             per <= settings.bunker_max_weighted_per
             and not glottal_failed
             and not central_failed
+            and completeness.passed
         )
 
         detail_bits = [
@@ -550,6 +564,8 @@ class Gate2PhoneticValidator:
             detail_bits.append(f"/ʔ/={glottal_score:.3f}")
         if central_score is not None:
             detail_bits.append(f"/ɨ/={central_score:.3f}")
+        if not completeness.passed:
+            detail_bits.append(f"completeness={completeness.reason}")
         reason = ("PASS: " if passed else "FAIL: ") + ", ".join(detail_bits)
 
         return Gate2Result(
@@ -562,4 +578,6 @@ class Gate2PhoneticValidator:
             recognized_tokens=recognized_broad,
             recognized_ipa=recognized_ipa,
             reason=reason,
+            completeness_passed=completeness.passed,
+            phrase_completeness=completeness.to_dict(),
         )

@@ -55,9 +55,9 @@ def test_native_loop_records_matching_utterance_id_for_finetune(tmp_path: Path) 
 
 def test_backfill_indexes_drive_approved_batches(tmp_path: Path) -> None:
     drive_root = tmp_path / "drive"
-    approved_dir = drive_root / "batches" / "b28k" / "approved"
+    approved_dir = drive_root / "01_Sessoes_Por_Lote" / "b28k_studio_v2" / "aprovados" / "platinum"
     approved_dir.mkdir(parents=True)
-    (drive_root / "manifests").mkdir(parents=True)
+    (drive_root / "05_Manifests_e_Logs").mkdir(parents=True)
     (approved_dir / "u1_b28k.wav").write_bytes(b"RIFF0000WAVEfmt ")
     (approved_dir / "u1_b28k.json").write_text(
         json.dumps(

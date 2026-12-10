@@ -27,17 +27,33 @@ def sync_batch_from_drive(
     manifests_dir.mkdir(parents=True, exist_ok=True)
 
     counts = {"approved_files": 0, "rejected_files": 0, "checkpoints": 0}
-    for sub, key in (("approved", "approved_files"), ("rejected", "rejected_files")):
-        sub_dir = src / sub
+    approved_dirs = [
+        src / "aprovados",
+        src / "aprovados" / "platinum",
+        src / "aprovados" / "gold",
+        src / "aprovados" / "silver",
+        src / "approved",
+    ]
+    for sub_dir in approved_dirs:
         if not sub_dir.is_dir():
             continue
         for f in sub_dir.iterdir():
             if f.is_file() and f.suffix.lower() in {".wav", ".json"}:
                 shutil.copy2(f, generated_dir / f.name)
-                counts[key] += 1
+                counts["approved_files"] += 1
+
+    for sub_dir in (src / "rejeitados", src / "rejected"):
+        if not sub_dir.is_dir():
+            continue
+        for f in sub_dir.iterdir():
+            if f.is_file() and f.suffix.lower() in {".wav", ".json"}:
+                shutil.copy2(f, generated_dir / f.name)
+                counts["rejected_files"] += 1
 
     ckpt_candidates = [
         src / f"{tag}_checkpoint.jsonl",
+        src.parent.parent / "05_Manifests_e_Logs" / f"{tag}_checkpoint.jsonl",
+        src.parent.parent / "05_Manifests_e_Logs" / f"{tag}_studio_v2_checkpoint.jsonl",
         src.parent.parent / "manifests" / f"{tag}_checkpoint.jsonl",
     ]
     for ckpt in ckpt_candidates:

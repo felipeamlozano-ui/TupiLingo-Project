@@ -259,6 +259,7 @@ class NativeSynthesisService:
         diagnostics = {
             **phonetic_meta,
             "phonetic_fidelity": fidelity_summary,
+            "phrase_completeness": getattr(getattr(eval_res, "gate2", None), "phrase_completeness", None),
         }
 
         if not eval_res.approved:
@@ -342,7 +343,7 @@ class NativeSynthesisService:
         try:
             from voice_pipeline.audio import spectrogram_auditor as _sa  # type: ignore[import-not-found]
 
-            for fn_name in ("audit_audio", "extract_spectral_metrics", "analyze_spectrogram", "audit_spectrogram"):
+            for fn_name in ("audit_waveform", "audit_audio", "extract_spectral_metrics", "analyze_spectrogram", "audit_spectrogram"):
                 fn = getattr(_sa, fn_name, None)
                 if callable(fn):
                     try:
@@ -351,6 +352,8 @@ class NativeSynthesisService:
                         res = fn(samples, sr)
                     if isinstance(res, dict):
                         spectral_metrics = res
+                    elif hasattr(res, "to_dict"):
+                        spectral_metrics = res.to_dict()
                     elif hasattr(res, "model_dump"):
                         spectral_metrics = res.model_dump()
                     elif hasattr(res, "__dict__"):
