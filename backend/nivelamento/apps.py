@@ -31,6 +31,10 @@ class NivelamentoConfig(AppConfig):
         if is_runserver and os.environ.get('RUN_MAIN') != 'true':
             return
 
+        # Em Vercel Serverless, não dispara thread daemon de warm-up (evita cold-start bloqueado/congelado)
+        if os.environ.get('VERCEL'):
+            return
+
         # Dispara o warm-up em thread não-bloqueante para não retardar a subida do servidor
         threading.Thread(target=self._initialize_services, daemon=True, name="Nivelamento-Warmup-Thread").start()
 

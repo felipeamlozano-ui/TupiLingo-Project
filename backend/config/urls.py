@@ -6,10 +6,13 @@ from django.conf import settings
 from django.conf.urls.static import static
 
 def ping(request):
-    return JsonResponse({"status": "ok"})
+    return JsonResponse({"status": "ok", "service": "tupilingo-backend"})
 
 urlpatterns = [
     path('admin/', admin.site.urls),
+    path('health', ping, name='health-root'),
+    path('health/', ping, name='health-root-slash'),
+    path('api/health', ping, name='health-check-noslash'),
     path('api/health/', ping, name='health-check'),
     path('api/v1/', include('users.urls')),
     path('api/v1/', include('nivelamento.urls')),

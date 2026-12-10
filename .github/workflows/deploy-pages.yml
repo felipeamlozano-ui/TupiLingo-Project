@@ -34,7 +34,7 @@ jobs:
         run: |
           cd frontend/tupi_lingo
           flutter pub get
-          flutter build web --release --base-href "/TupiLingo-Project/app/" --dart-define=API_URL=https://tupilingo-project-production.up.railway.app
+          flutter build web --release --base-href "/TupiLingo-Project/app/" --dart-define=API_URL=https://tupilingo-backend.vercel.app
           rm -rf ../../landing-page/app
           mkdir -p ../../landing-page/app
           cp -r build/web/* ../../landing-page/app/

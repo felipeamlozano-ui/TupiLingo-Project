@@ -1,9 +1,12 @@
+# Lean dependencies for Vercel Serverless Python Runtime (TupiLingo Web API)
+# Heavy ML/OCR packages moved to backend/requirements-ml.txt
+# Heavy Colab audio/voice packages live in backend/voice_pipeline/requirements-colab.txt
+
 # Django Core
 Django>=5.1,<5.2
 djangorestframework>=3.15.2,<3.16.0
 django-cors-headers==4.7.0
 django-ratelimit==4.1.0
-gunicorn==22.0.0
 
 # Database & Storage
 psycopg2-binary==2.9.12
@@ -17,34 +20,16 @@ pydantic-settings
 # Authentication
 PyJWT==2.13.0
 
-# AI & LLM Providers
+# AI & LLM Providers (API clients only)
 google-genai==1.16.0
 openai>=1.0.0
-litellm
 
 # HTTP Client (Supabase RPC)
 httpx>=0.27.0
 
-# Resiliency & Async
+# Resiliency, Async & Numeric (lightweight)
 tenacity
 celery
 redis
-
-# RAG & ML
-duckduckgo-search==7.5.0
-PyPDF2==3.0.1
-pypdfium2>=4.0.0
-opencv-python-headless>=4.8.0
-rank_bm25==0.2.2
 numpy
-fastembed>=0.3.0
-pytesseract
-Pillow
-networkx
-
-# Observability
-django-prometheus
-opentelemetry-api
-opentelemetry-sdk
-opentelemetry-instrumentation-django
-opentelemetry-exporter-otlp
+protobuf

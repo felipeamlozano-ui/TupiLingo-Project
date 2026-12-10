@@ -4,6 +4,7 @@ Base configuration for all environments.
 """
 
 import logging
+import os
 from pathlib import Path
 from decouple import config
 
@@ -48,15 +49,24 @@ MIDDLEWARE = [
 ]
 
 CORS_ALLOW_ALL_ORIGINS = False
-CORS_ALLOWED_ORIGINS = config(
-    'CORS_ALLOWED_ORIGINS',
-    default='',
-    cast=lambda v: [s.strip() for s in v.split(',') if s.strip()],
-)
+CORS_ALLOWED_ORIGINS = [
+    origin for origin in config(
+        'CORS_ALLOWED_ORIGINS',
+        default='',
+        cast=lambda v: [s.strip() for s in v.split(',') if s.strip()],
+    )
+]
+for _mobile_origin in ('capacitor://localhost', 'ionic://localhost', 'http://localhost', 'https://localhost'):
+    if _mobile_origin not in CORS_ALLOWED_ORIGINS:
+        CORS_ALLOWED_ORIGINS.append(_mobile_origin)
+
 CORS_ALLOWED_ORIGIN_REGEXES = [
     r'^https:\/\/[a-zA-Z0-9-]+\.github\.io$',
     r'^https:\/\/felipeamlozano-ui\.github\.io$',
     r'^https:\/\/[a-zA-Z0-9-]+\.trycloudflare\.com$',
+    r'^https:\/\/[a-zA-Z0-9-]+\.vercel\.app$',
+    r'^https?:\/\/localhost(:\d+)?$',
+    r'^https?:\/\/127\.0\.0\.1(:\d+)?$',
 ]
 
 ROOT_URLCONF = 'config.urls'
@@ -84,10 +94,15 @@ DB_ENGINE = config(
 )
 
 if 'sqlite' in DB_ENGINE:
+    _sqlite_default_path = (
+        Path('/tmp') / config('DB_NAME', default='db.sqlite3')
+        if os.environ.get('VERCEL')
+        else BASE_DIR / config('DB_NAME', default='db.sqlite3')
+    )
     DATABASES = {
         'default': {
             'ENGINE': 'django.db.backends.sqlite3',
-            'NAME': BASE_DIR / config('DB_NAME', default='db.sqlite3'),
+            'NAME': _sqlite_default_path,
         }
     }
 else:

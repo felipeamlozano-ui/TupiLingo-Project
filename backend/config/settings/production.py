@@ -19,10 +19,15 @@ if _allowed_hosts_raw == '*':
 else:
     ALLOWED_HOSTS = [s.strip() for s in _allowed_hosts_raw.split(',') if s.strip()]
 
-# Garante que 127.0.0.1, localhost, .fly.dev e .railway.app estejam sempre presentes para healthchecks internos e Railway
-for _h in ('127.0.0.1', 'localhost', '.fly.dev', '.railway.app'):
+# Garante que 127.0.0.1, localhost e domínios de deploy (.vercel.app, .fly.dev, .railway.app) estejam sempre presentes
+for _h in ('127.0.0.1', 'localhost', '.vercel.app', '.fly.dev', '.railway.app'):
     if _h not in ALLOWED_HOSTS:
         ALLOWED_HOSTS.append(_h)
+
+for _vercel_env_host in (os.environ.get('VERCEL_URL', ''), os.environ.get('VERCEL_PROJECT_PRODUCTION_URL', '')):
+    _clean_vh = _vercel_env_host.replace('https://', '').replace('http://', '').strip('/')
+    if _clean_vh and _clean_vh not in ALLOWED_HOSTS:
+        ALLOWED_HOSTS.append(_clean_vh)
 
 # Adiciona host específico de Cloudflare Tunnel apenas se configurado explicitamente no ambiente
 CLOUDFLARE_TUNNEL_DOMAIN = config('CLOUDFLARE_TUNNEL_DOMAIN', default='').strip()
@@ -43,6 +48,8 @@ CSRF_TRUSTED_ORIGINS = config(
 )
 if 'https://felipeamlozano-ui.github.io' not in CSRF_TRUSTED_ORIGINS:
     CSRF_TRUSTED_ORIGINS.append('https://felipeamlozano-ui.github.io')
+if 'https://*.vercel.app' not in CSRF_TRUSTED_ORIGINS:
+    CSRF_TRUSTED_ORIGINS.append('https://*.vercel.app')
 if 'https://*.fly.dev' not in CSRF_TRUSTED_ORIGINS:
     CSRF_TRUSTED_ORIGINS.append('https://*.fly.dev')
 if 'https://*.railway.app' not in CSRF_TRUSTED_ORIGINS:
@@ -54,6 +61,8 @@ if CLOUDFLARE_TUNNEL_DOMAIN:
 
 # CORS para requisições em produção (herda origens de base.py incluindo github.io e trycloudflare)
 CORS_ALLOWED_ORIGIN_REGEXES = list(CORS_ALLOWED_ORIGIN_REGEXES)
+if r'^https:\/\/[a-zA-Z0-9-]+\.vercel\.app$' not in CORS_ALLOWED_ORIGIN_REGEXES:
+    CORS_ALLOWED_ORIGIN_REGEXES.append(r'^https:\/\/[a-zA-Z0-9-]+\.vercel\.app$')
 if r'^https:\/\/[a-zA-Z0-9-]+\.fly\.dev$' not in CORS_ALLOWED_ORIGIN_REGEXES:
     CORS_ALLOWED_ORIGIN_REGEXES.append(r'^https:\/\/[a-zA-Z0-9-]+\.fly\.dev$')
 if r'^https:\/\/[a-zA-Z0-9-]+\.railway\.app$' not in CORS_ALLOWED_ORIGIN_REGEXES:

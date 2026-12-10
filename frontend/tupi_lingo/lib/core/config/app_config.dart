@@ -12,8 +12,9 @@ class AppConfig {
   static const String fallbackTunnelConfigUrl =
       'https://pcquxppvheodcrdkwqhh.supabase.co/storage/v1/object/public/public-config/tunnel_url.json';
 
-  static const String flyProductionUrl = 'https://tupilingo-project-production.up.railway.app';
-  static const String railwayProductionUrl = 'https://tupilingo-project-production.up.railway.app';
+  static const String vercelProductionUrl = 'https://tupilingo-backend.vercel.app';
+  static const String flyProductionUrl = vercelProductionUrl;
+  static const String railwayProductionUrl = vercelProductionUrl;
 
   static String get backendBaseUrl {
     final url = dotenv.env['API_URL']?.trim();

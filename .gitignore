@@ -451,3 +451,6 @@ hs_err_pid*.log
 LP3 Final/
 
 
+
+.vercel
+.env*
