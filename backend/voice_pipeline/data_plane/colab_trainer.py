@@ -209,6 +209,13 @@ def build_training_pool(
                 if not (holdout_key(item) == k and item["tier"] in ("platinum", "gold"))
             ]
 
+    max_val_samples = getattr(req, "max_val_samples", None)
+    if max_val_samples is not None and int(max_val_samples) > 0 and len(val_items) > int(max_val_samples):
+        val_items.sort(key=lambda item: hashlib.sha256(holdout_key(item).encode("utf-8")).hexdigest())
+        overflow = val_items[int(max_val_samples) :]
+        val_items = val_items[: int(max_val_samples)]
+        train_unique.extend(overflow)
+
     train_unique.sort(key=lambda item: hashlib.sha256(holdout_key(item).encode("utf-8")).hexdigest())
     if req.max_samples is not None:
         train_unique = train_unique[: req.max_samples]

@@ -239,6 +239,137 @@ def prepare_resume(tag: str, layout: dict[str, Path], local_manifests_dir: Path)
     return True
 
 
+def _read_manifest_jsonl(path: Path) -> list[dict[str, Any]]:
+    if not path.is_file():
+        return []
+    out: list[dict[str, Any]] = []
+    for line in path.read_text(encoding="utf-8", errors="ignore").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            out.append(json.loads(line))
+        except json.JSONDecodeError:
+            continue
+    return out
+
+
+def sync_studio_v2_training_pool(
+    layout: dict[str, Path],
+    trainer: ColabTupiVITSTrainer,
+) -> dict[str, int]:
+    """Ensure Studio v2 trainer manifest includes mastered base + all b41k+ platinum/gold."""
+    existing_items = _read_manifest_jsonl(trainer.manifest_path)
+    known_ids = {str(it.get("id") or "") for it in existing_items if it.get("id")}
+    known_wavs = {str(it.get("wav_path") or "") for it in existing_items if it.get("wav_path")}
+    to_add: list[dict[str, Any]] = []
+
+    base_manifest = layout["manifests"] / "trainer_dataset_studio_v2" / "manifest.jsonl"
+    if base_manifest.is_file():
+        for line in base_manifest.read_text(encoding="utf-8", errors="ignore").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                rec = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            tier = str(rec.get("tier") or "").lower()
+            if tier not in _STUDIO_V2_INCLUDE_TIERS:
+                continue
+            rid = str(rec.get("id") or "")
+            wav_p = str(rec.get("wav_path") or "")
+            if (rid and rid in known_ids) or (wav_p and wav_p in known_wavs):
+                continue
+            if wav_p and Path(wav_p).is_file():
+                to_add.append(rec)
+                if rid:
+                    known_ids.add(rid)
+                known_wavs.add(wav_p)
+
+    batches_dir = layout.get("batches")
+    if batches_dir and batches_dir.is_dir():
+        for tier_name in ("platinum", "gold"):
+            for wav_file in sorted(batches_dir.glob(f"b*k_studio_v2/aprovados/{tier_name}/*.wav")):
+                wav_str = str(wav_file)
+                rid = wav_file.stem
+                if rid in known_ids or wav_str in known_wavs:
+                    continue
+                meta_file = wav_file.with_suffix(".json")
+                text = ""
+                if meta_file.is_file():
+                    try:
+                        meta = json.loads(meta_file.read_text(encoding="utf-8"))
+                        text = str(meta.get("text") or meta.get("raw_text") or "")
+                    except Exception:
+                        text = ""
+                to_add.append({
+                    "id": rid,
+                    "text": text,
+                    "wav_path": wav_str,
+                    "tier": tier_name,
+                    "quality_tier": tier_name,
+                    "speaker": "navarro",
+                })
+                known_ids.add(rid)
+                known_wavs.add(wav_str)
+
+    if to_add:
+        trainer.manifest_path.parent.mkdir(parents=True, exist_ok=True)
+        with trainer.manifest_path.open("a", encoding="utf-8") as fh:
+            for rec in to_add:
+                fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+
+    all_items = _read_manifest_jsonl(trainer.manifest_path)
+    counts = {"real": 0, "platinum": 0, "gold": 0, "total": 0}
+    for it in all_items:
+        is_real = str(it.get("source_type") or "").strip().lower() == "real"
+        t = "real" if is_real else str(it.get("tier") or it.get("quality_tier") or "").strip().lower()
+        if t in counts:
+            counts[t] += 1
+            counts["total"] += 1
+    return counts
+
+
+def _collect_batch_spectral_metrics(layout: dict[str, Path], tag: str) -> dict[str, Any]:
+    """Aggregate UTMOS, speaker_sim, phoneme_accuracy, metallic_harshness and abrupt_end_cuts from batch JSONs."""
+    utmos_vals: list[float] = []
+    sim_vals: list[float] = []
+    acc_vals: list[float] = []
+    harsh_vals: list[float] = []
+    abrupt_cuts = 0
+    batches_dir = layout.get("batches")
+    if batches_dir and batches_dir.is_dir():
+        for meta_file in sorted((batches_dir / f"{tag}_studio_v2" / "aprovados").glob("*/*.json")):
+            try:
+                m = json.loads(meta_file.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            sec = m.get("security_metrics") if isinstance(m.get("security_metrics"), dict) else {}
+            u = m.get("utmos") if m.get("utmos") is not None else sec.get("utmos")
+            if isinstance(u, (int, float)):
+                utmos_vals.append(float(u))
+            sm = m.get("speaker_sim") if m.get("speaker_sim") is not None else sec.get("speaker_sim")
+            if isinstance(sm, (int, float)):
+                sim_vals.append(float(sm))
+            pa = m.get("phoneme_accuracy_pct")
+            if isinstance(pa, (int, float)):
+                acc_vals.append(float(pa))
+            spec = m.get("spectral_metrics") if isinstance(m.get("spectral_metrics"), dict) else {}
+            mh = spec.get("metallic_harshness_score")
+            if isinstance(mh, (int, float)):
+                harsh_vals.append(float(mh))
+            if spec.get("abrupt_end_cut"):
+                abrupt_cuts += 1
+    return {
+        "mean_utmos": round(float(np.mean(utmos_vals)), 4) if utmos_vals else None,
+        "speaker_sim": round(float(np.mean(sim_vals)), 4) if sim_vals else None,
+        "phoneme_accuracy": round(float(np.mean(acc_vals)), 4) if acc_vals else None,
+        "metallic_harshness": round(float(np.mean(harsh_vals)), 4) if harsh_vals else None,
+        "abrupt_end_cuts": abrupt_cuts,
+    }
+
+
 def run_finetune(
     trainer: ColabTupiVITSTrainer,
     tag: str,
@@ -272,6 +403,11 @@ def run_finetune(
             trainer.annotate_samples(anns)
 
     if studio_v2:
+        pool_counts = sync_studio_v2_training_pool(layout, trainer)
+        if pool_counts["real"] < 64 or pool_counts["total"] < 450:
+            raise RuntimeError(
+                f"Studio v2 training pool incomplete: real={pool_counts['real']} (<64) or total={pool_counts['total']} (<450)"
+            )
         req = TrainTupiModelRequest(
             max_samples=None,
             freeze_text_and_duration=False,
@@ -282,6 +418,7 @@ def run_finetune(
             weight_decay=weight_decay if weight_decay is not None else 1e-2,
             val_fraction=val_fraction if val_fraction is not None else 0.15,
             min_val_samples=min_val_samples if min_val_samples is not None else 50,
+            max_val_samples=68,
             master_val_audio=True if master_val_audio is None else master_val_audio,
             include_tiers=include_tiers if include_tiers is not None else list(_STUDIO_V2_INCLUDE_TIERS),
             checkpoint_name=checkpoint_name or "tupi_vits_studio_v2.pt",
@@ -1192,15 +1329,17 @@ async def _run_loop(args: argparse.Namespace) -> int:
         if studio_v2:
             total_items = sum(cumulative_tiers.values()) or 1
             pg_pct = 100.0 * (cumulative_tiers.get("platinum", 0) + cumulative_tiers.get("gold", 0)) / total_items
+            agg_spec = _collect_batch_spectral_metrics(tag_layout, tag)
             batch_metrics = {
                 "batch_tag": tag,
                 "platinum_gold_pct": round(pg_pct, 2),
                 "val_loss": train_res.val_loss,
                 "train_loss": train_res.train_loss,
-                "mean_utmos": round(float(np.mean(utmos_vals)), 4) if utmos_vals else None,
-                "speaker_sim": round(float(np.mean(sim_vals)), 4) if sim_vals else None,
-                "phoneme_accuracy": round(float(np.mean(acc_vals)), 4) if acc_vals else None,
-                "metallic_harshness": round(float(np.mean(harsh_vals)), 4) if harsh_vals else None,
+                "mean_utmos": agg_spec["mean_utmos"] if agg_spec["mean_utmos"] is not None else (round(float(np.mean(utmos_vals)), 4) if utmos_vals else None),
+                "speaker_sim": agg_spec["speaker_sim"] if agg_spec["speaker_sim"] is not None else (round(float(np.mean(sim_vals)), 4) if sim_vals else None),
+                "phoneme_accuracy": agg_spec["phoneme_accuracy"] if agg_spec["phoneme_accuracy"] is not None else (round(float(np.mean(acc_vals)), 4) if acc_vals else None),
+                "metallic_harshness": agg_spec["metallic_harshness"] if agg_spec["metallic_harshness"] is not None else (round(float(np.mean(harsh_vals)), 4) if harsh_vals else None),
+                "abrupt_end_cuts": agg_spec["abrupt_end_cuts"],
             }
             _, conv_state = update_convergence_report(tag_layout, batch_metrics, conv_state)
             if conv_state.get("status") == "CONVERGED_STUDIO_V2":
