@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:collection';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -157,10 +158,11 @@ class ApiCacheManager {
 
   Future<void> clearCache() => clearAll();
 
-  /// Executa requisição com política Stale-While-Revalidate:
-  /// 1. Se houver cache local, dispara callback `onCacheAvailable(cachedJson)` imediatamente (0ms).
-  /// 2. Executa a requisição real de rede em paralelo.
-  /// 3. Se a rede retornar com sucesso, atualiza o cache cifrado e dispara `onFreshData(freshJson)`.
+  /// Executa requisição com política Stale-While-Revalidate real:
+  /// 1. Se houver cache local, dispara `onCacheAvailable(cachedJson)`, revalida em background
+  ///    e retorna imediatamente o payload stale (0ms).
+  /// 2. Se não houver cache local, aguarda a requisição real de rede e grava cifrado.
+  /// 3. Quando a rede retornar com sucesso, atualiza o cache cifrado e dispara `onFreshData(freshJson)`.
   Future<http.Response> getStaleWhileRevalidate(
     String url, {
     Map<String, String>? extraHeaders,
@@ -169,28 +171,46 @@ class ApiCacheManager {
   }) async {
     // 1. Tenta carregar cache instantâneo (0ms)
     final cached = await getCachedResponse(url);
-    if (cached != null && cached.isNotEmpty && onCacheAvailable != null) {
-      onCacheAvailable(cached);
+    if (cached != null && cached.isNotEmpty) {
+      onCacheAvailable?.call(cached);
+      unawaited(
+        _revalidateInBackground(
+          url,
+          extraHeaders: extraHeaders,
+          onFreshData: onFreshData,
+        ),
+      );
+      return http.Response(
+        cached,
+        200,
+        headers: {'content-type': 'application/json; charset=utf-8', 'x-cache': 'stale'},
+      );
     }
 
-    // 2. Executa request de rede
+    // 2. Sem cache: executa request de rede e aguarda resposta
+    final response = await ApiClient.get(url, extraHeaders: extraHeaders);
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      await saveResponse(url, response.body);
+      onFreshData?.call(response.body);
+    }
+    return response;
+  }
+
+  Future<void> _revalidateInBackground(
+    String url, {
+    Map<String, String>? extraHeaders,
+    void Function(String freshBody)? onFreshData,
+  }) async {
     try {
       final response = await ApiClient.get(url, extraHeaders: extraHeaders);
       if (response.statusCode >= 200 && response.statusCode < 300) {
-        // Grava cifrado no cache para acessos futuros
         await saveResponse(url, response.body);
-        if (onFreshData != null) {
-          onFreshData(response.body);
-        }
+        onFreshData?.call(response.body);
       }
-      return response;
     } catch (e) {
-      // Se a rede falhar mas tínhamos cache, simula resposta 200 usando o cache local (Offline-First)
-      if (cached != null && cached.isNotEmpty) {
-        debugPrint('[ApiCacheManager] Rede indisponível. Usando cache offline para $url');
-        return http.Response(cached, 200, headers: {'content-type': 'application/json; charset=utf-8'});
+      if (kDebugMode) {
+        debugPrint('[ApiCacheManager] Revalidação em background falhou para $url: $e');
       }
-      rethrow;
     }
   }
 }

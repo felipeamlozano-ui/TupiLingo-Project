@@ -749,15 +749,20 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> with TickerProv
         ),
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(4),
-          child: AnimatedBuilder(
-            animation: _progressController,
-            builder: (context, child) {
-              return LinearProgressIndicator(
-                value: _progressAnimation.value,
-                backgroundColor: Colors.black12,
-                valueColor: const AlwaysStoppedAnimation<Color>(_TupiColors.primary),
-              );
-            },
+          child: RepaintBoundary(
+            child: TickerMode(
+              enabled: true,
+              child: AnimatedBuilder(
+                animation: _progressController,
+                builder: (context, child) {
+                  return LinearProgressIndicator(
+                    value: _progressAnimation.value,
+                    backgroundColor: Colors.black12,
+                    valueColor: const AlwaysStoppedAnimation<Color>(_TupiColors.primary),
+                  );
+                },
+              ),
+            ),
           ),
         ),
       ),
@@ -811,7 +816,12 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> with TickerProv
                     if (item['midia'] != null) ...[
                       ClipRRect(
                         borderRadius: BorderRadius.circular(16),
-                        child: Image.network(item['midia'], fit: BoxFit.cover),
+                        child: Image.network(
+                          item['midia'],
+                          fit: BoxFit.cover,
+                          cacheWidth: 800,
+                          cacheHeight: 600,
+                        ),
                       ),
                       const SizedBox(height: 24),
                     ],

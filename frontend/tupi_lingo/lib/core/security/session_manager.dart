@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:tupi_lingo/core/network/api_cache_manager.dart';
 
 /// Gerenciador de sessão JWT resiliente para Web e Mobile.
 ///
@@ -37,7 +38,7 @@ class SessionManager {
     }
   }
 
-  /// Limpa os dados de sessão do SharedPreferences.
+  /// Limpa os dados de sessão do SharedPreferences e todo o cache HTTP local (disco + RAM).
   Future<void> clearSession() async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -45,8 +46,9 @@ class SessionManager {
       await prefs.remove(_keyRefreshToken);
       await prefs.remove(_keyExpiresAt);
       await prefs.remove(_keyUserId);
+      await ApiCacheManager.instance.clearAll();
       if (kDebugMode) {
-        debugPrint('[SessionManager] Cache local de sessão limpo.');
+        debugPrint('[SessionManager] Cache local de sessão e dados HTTP limpos.');
       }
     } catch (e) {
       debugPrint('[SessionManager] Erro ao limpar cache local: $e');

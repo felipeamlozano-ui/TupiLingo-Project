@@ -253,7 +253,8 @@ def detalhe_licao(request, licao_id: int):
 
     licao = Licao.objects.select_related('capitulo__trilha__variante').prefetch_related(
         'story_blocks',
-        'exercicios'
+        'exercicios__versoes',
+        'vocabulary',
     ).filter(
         id=licao_id
     ).first()
@@ -264,14 +265,16 @@ def detalhe_licao(request, licao_id: int):
         if variante_user:
             licao = Licao.objects.select_related('capitulo__trilha__variante').prefetch_related(
                 'story_blocks',
-                'exercicios'
+                'exercicios__versoes',
+                'vocabulary',
             ).filter(
                 capitulo__trilha__variante=variante_user, numero=licao_id
             ).first()
         if not licao:
             licao = Licao.objects.select_related('capitulo__trilha__variante').prefetch_related(
                 'story_blocks',
-                'exercicios'
+                'exercicios__versoes',
+                'vocabulary',
             ).filter(numero=licao_id).first()
 
     if not licao:
@@ -284,7 +287,6 @@ def detalhe_licao(request, licao_id: int):
 
     from users.decorators import is_request_admin
     from users.services.progress_service import ProgressService
-    user_lesson = _get_or_create_user_lesson(user, licao)
     is_admin = is_request_admin(request)
 
     # Sincroniza a variante ativa do usuário com a variante da lição acessada
@@ -293,13 +295,19 @@ def detalhe_licao(request, licao_id: int):
         user.variante_ativa = variante_licao
         user.save(update_fields=['variante_ativa', 'updated_at'])
 
-    # SEC-005: Validação server-side estrita de progressão sequencial
+    # SEC-005: Validação server-side estrita de progressão sequencial (chamada única)
     if not is_admin and not ProgressService.is_lesson_accessible(user, licao):
         return JsonResponse({
             'error': 'Esta lição está bloqueada na sua jornada. Conclua as anteriores primeiro.',
             'code': 'LESSON_LOCKED',
             'licao_id': licao.id,
         }, status=403)
+
+    user_lesson, _ = UserLesson.objects.get_or_create(
+        usuario=user,
+        licao=licao,
+        defaults={'status': 'disponivel'},
+    )
 
     # Se a lição for acessível na jornada do usuário, promove o status para disponível
     if user_lesson.status == 'bloqueada':
@@ -356,7 +364,7 @@ def detalhe_licao(request, licao_id: int):
         exercicios.sort(key=lambda e: e['ordem'])
 
     vocabulario = []
-    for item in licao.vocabulary.order_by('ordem'):
+    for item in sorted(licao.vocabulary.all(), key=lambda v: v.ordem):
         vocabulario.append({
             'id': item.id, 'palavra_tupi': item.palavra_tupi, 'traducao_pt': item.traducao_pt,
             'transliteracao': item.transliteracao, 'audio': item.audio.url if item.audio else None,

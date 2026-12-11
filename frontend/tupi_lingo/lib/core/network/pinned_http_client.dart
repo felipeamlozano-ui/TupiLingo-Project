@@ -1,52 +1,146 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/io_client.dart';
 
-/// Cliente HTTP com Certificate Pinning e imposição de TLS 1.3.
+/// Factory top-level para integração via import condicional com [ApiClient] fora do Web.
+http.Client createPinnedHttpClient() => IOClient(PinnedHttpClient.getClient());
+
+/// Cliente HTTP com Certificate Pinning (SPKI SHA-256) e imposição de TLS.
 /// Protege a comunicação cliente-servidor contra interceptações Man-In-The-Middle (MITM),
 /// mesmo se certificados raiz maliciosos forem instalados no dispositivo do usuário.
 class PinnedHttpClient {
   static HttpClient? _clientInstance;
 
-  /// Hashes SHA-256 das chaves públicas (SPKI) permitidas para a infraestrutura TupiLingo
-  /// Exemplo de pin da chave pública do servidor / CDN
-  static final Set<String> _pinnedSpkiHashes = {
-    // Hash SHA-256 da chave pública da infraestrutura de produção/staging
-    '8f4a1c2d3e4b5a6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c',
-  };
+  /// Pins SPKI SHA-256 configurados via `--dart-define=PINNED_SPKI_SHA256=hash1,hash2`
+  /// (aceita hexadecimal lowercase/uppercase ou base64).
+  static const String _envPinnedSpki = String.fromEnvironment(
+    'PINNED_SPKI_SHA256',
+    defaultValue: '',
+  );
 
-  /// Modo estrito de pinning (em ambiente de desenvolvimento/local, pode ser desativado via flag)
-  static bool strictPinningEnabled = false;
+  /// Pins adicionais definidos em runtime/configuração se necessário.
+  static final Set<String> _pinnedSpkiHashes = _parsePins(_envPinnedSpki);
 
-  /// Retorna a instância singleton do HttpClient configurado com TLS 1.3 e Pinning
+  /// Modo estrito de pinning (em desenvolvimento local, permite 127.0.0.1 / localhost / 10.0.2.2)
+  static bool strictPinningEnabled = !kDebugMode;
+
+  static Set<String> _parsePins(String raw) {
+    if (raw.trim().isEmpty) return <String>{};
+    return raw
+        .split(',')
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toSet();
+  }
+
+  static bool _isLocalDevHost(String host) =>
+      host == 'localhost' || host == '127.0.0.1' || host == '10.0.2.2';
+
+  /// Extrai os bytes DER do SubjectPublicKeyInfo (SPKI) de um certificado X.509.
+  static Uint8List? _extractSpkiDer(Uint8List certDer) {
+    try {
+      // Certificate ::= SEQUENCE { tbsCertificate, signatureAlgorithm, signatureValue }
+      final certSeq = _readAsn1Element(certDer, 0);
+      if (certSeq == null || certDer[0] != 0x30) return null;
+
+      // tbsCertificate ::= SEQUENCE { ... }
+      final tbsOffset = certSeq.contentStart;
+      final tbsSeq = _readAsn1Element(certDer, tbsOffset);
+      if (tbsSeq == null || certDer[tbsOffset] != 0x30) return null;
+
+      int cursor = tbsSeq.contentStart;
+      final tbsEnd = tbsSeq.nextOffset;
+
+      // Campo 0 opcional: [0] EXPLICIT Version (tag 0xA0)
+      if (cursor < tbsEnd && certDer[cursor] == 0xA0) {
+        final ver = _readAsn1Element(certDer, cursor);
+        if (ver == null) return null;
+        cursor = ver.nextOffset;
+      }
+
+      // Pula: serialNumber, signature, issuer, validity, subject (5 elementos)
+      for (int i = 0; i < 5; i++) {
+        if (cursor >= tbsEnd) return null;
+        final elem = _readAsn1Element(certDer, cursor);
+        if (elem == null) return null;
+        cursor = elem.nextOffset;
+      }
+
+      // Próximo elemento é subjectPublicKeyInfo (SEQUENCE)
+      if (cursor >= tbsEnd) return null;
+      final spki = _readAsn1Element(certDer, cursor);
+      if (spki == null || certDer[cursor] != 0x30) return null;
+
+      return Uint8List.sublistView(certDer, cursor, spki.nextOffset);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static ({int contentStart, int nextOffset})? _readAsn1Element(Uint8List data, int offset) {
+    if (offset + 2 > data.length) return null;
+    int pos = offset + 1;
+    final firstLen = data[pos++];
+    int length;
+    if ((firstLen & 0x80) == 0) {
+      length = firstLen;
+    } else {
+      final numBytes = firstLen & 0x7F;
+      if (numBytes == 0 || numBytes > 4 || pos + numBytes > data.length) return null;
+      length = 0;
+      for (int i = 0; i < numBytes; i++) {
+        length = (length << 8) | data[pos++];
+      }
+    }
+    final nextOffset = pos + length;
+    if (nextOffset > data.length) return null;
+    return (contentStart: pos, nextOffset: nextOffset);
+  }
+
+  /// Verifica se o certificado apresentado corresponde a algum pin SPKI SHA-256 configurado.
+  static bool verifyCertificatePin(X509Certificate cert) {
+    if (_pinnedSpkiHashes.isEmpty) return true;
+
+    final spkiBytes = _extractSpkiDer(cert.der);
+    if (spkiBytes == null) return false;
+
+    final spkiDigest = sha256.convert(spkiBytes);
+    final spkiHex = spkiDigest.toString().toLowerCase();
+    final spkiB64 = base64Encode(spkiDigest.bytes);
+
+    return _pinnedSpkiHashes.any(
+      (pin) => pin.toLowerCase() == spkiHex || pin == spkiB64,
+    );
+  }
+
+  /// Retorna a instância singleton do HttpClient configurado com Pinning SPKI SHA-256
   static HttpClient getClient() {
     if (_clientInstance != null) return _clientInstance!;
 
-    final context = SecurityContext(withTrustedRoots: true);
+    // Quando há pins SPKI configurados, desabilita trusted roots automáticos para forçar
+    // a validação via badCertificateCallback mesmo contra CAs instaladas no dispositivo.
+    final hasConfiguredPins = _pinnedSpkiHashes.isNotEmpty;
+    final context = SecurityContext(withTrustedRoots: !hasConfiguredPins);
 
     final client = HttpClient(context: context)
       ..connectionTimeout = const Duration(seconds: 15)
       ..idleTimeout = const Duration(seconds: 30);
 
-    // Validador customizado de certificado
     client.badCertificateCallback = (X509Certificate cert, String host, int port) {
-      if (!strictPinningEnabled) {
-        // Em ambiente de desenvolvimento local (localhost / 10.0.2.2), permite certificados auto-assinados de dev
-        if (host == 'localhost' || host == '127.0.0.1' || host == '10.0.2.2') {
-          return true;
-        }
-      }
-
-      // Validação do fingerprint SHA-256 do certificado DER
-      final certDer = cert.der;
-      final digest = sha256.convert(certDer);
-      final fingerprintHex = digest.toString().toLowerCase();
-
-      if (_pinnedSpkiHashes.contains(fingerprintHex)) {
+      // Em desenvolvimento local (localhost / 127.0.0.1 / 10.0.2.2), permite dev local sem quebrar
+      if (!strictPinningEnabled && _isLocalDevHost(host)) {
         return true;
       }
 
-      // Rejeita conexão se o fingerprint não coincidir
+      if (hasConfiguredPins) {
+        return verifyCertificatePin(cert);
+      }
+
+      // Sem pins configurados no build: confia apenas na cadeia padrão do SO (já validada se withTrustedRoots: true)
       return false;
     };
 

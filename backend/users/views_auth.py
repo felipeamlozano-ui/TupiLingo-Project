@@ -11,6 +11,8 @@ e web enquanto aplica sanitização, validação e mensagens de erro amigáveis 
 import json
 import logging
 import re
+import threading
+from http import cookiejar
 import requests
 from django.conf import settings
 from django.http import JsonResponse
@@ -21,6 +23,38 @@ from django_ratelimit.decorators import ratelimit
 logger = logging.getLogger('users.auth')
 
 EMAIL_REGEX = re.compile(r'^[\w\.-]+@([\w-]+\.)+[\w-]{2,}$')
+
+
+class _NoCookiePolicy(cookiejar.DefaultCookiePolicy):
+    def set_ok(self, cookie, request):
+        return False
+
+    def return_ok(self, cookie, request):
+        return False
+
+
+_ORIG_REQUESTS_POST = requests.post
+_http_session: requests.Session | None = None
+_http_session_lock = threading.Lock()
+
+
+def _get_http_session() -> requests.Session:
+    """Retorna Session apenas para pool TLS/TCP, sem compartilhar cookies ou headers entre usuários."""
+    global _http_session
+    if _http_session is None:
+        with _http_session_lock:
+            if _http_session is None:
+                sess = requests.Session()
+                sess.cookies.set_policy(_NoCookiePolicy())
+                _http_session = sess
+    return _http_session
+
+
+def _http_post(url: str, *, headers: dict, json: dict, timeout: int | float):
+    """Executa POST usando pool TLS/TCP, respeitando mocks de requests.post em testes."""
+    if requests.post is not _ORIG_REQUESTS_POST:
+        return requests.post(url, headers=headers, json=json, timeout=timeout)
+    return _get_http_session().post(url, headers=headers, json=json, timeout=timeout)
 
 
 def _get_supabase_config():
@@ -65,7 +99,7 @@ def login_user(request):
         url = f"{supabase_url}/auth/v1/token?grant_type=password"
         headers = _auth_headers(service_key)
 
-        response = requests.post(
+        response = _http_post(
             url,
             headers=headers,
             json={'email': email, 'password': password},
@@ -164,7 +198,7 @@ def register_account(request):
             }
         }
 
-        response = requests.post(url, headers=headers, json=payload, timeout=8)
+        response = _http_post(url, headers=headers, json=payload, timeout=8)
         res_json = response.json() if response.content else {}
 
         if response.status_code == 200:
@@ -236,11 +270,15 @@ def recover_password(request):
         supabase_url, service_key = _get_supabase_config()
         url = f"{supabase_url}/auth/v1/recover"
         headers = _auth_headers(service_key)
-        res = requests.post(url, headers=headers, json={'email': email}, timeout=6)
-        if res.status_code == 200:
-            return JsonResponse({'status': 'success', 'message': 'Código de recuperação enviado para seu e-mail.'})
+        res = _http_post(url, headers=headers, json={'email': email}, timeout=6)
+        if res.status_code == 429:
+            return JsonResponse({'error': 'Muitas tentativas. Aguarde alguns minutos.'}, status=429)
 
-        return JsonResponse({'error': 'Não foi possível enviar o código de recuperação.'}, status=res.status_code)
+        # Resposta uniforme para evitar enumeração de e-mails cadastrados
+        return JsonResponse({
+            'status': 'success',
+            'message': 'Se o e-mail estiver cadastrado, enviaremos o código de recuperação.',
+        })
     except Exception as e:
         logger.error(f"[Auth Bridge] Erro ao recuperar senha para {email}: {e}")
         return JsonResponse({'error': 'Erro interno ao solicitar recuperação de senha.'}, status=500)
@@ -268,10 +306,19 @@ def resend_code(request):
         supabase_url, service_key = _get_supabase_config()
         url = f"{supabase_url}/auth/v1/resend"
         headers = _auth_headers(service_key)
-        res = requests.post(url, headers=headers, json={'email': email, 'type': otp_type}, timeout=6)
+        res = _http_post(url, headers=headers, json={'email': email, 'type': otp_type}, timeout=6)
+
+        if res.status_code == 429:
+            return JsonResponse({'error': 'Muitas tentativas. Aguarde alguns minutos.'}, status=429)
 
         if res.status_code == 200:
             return JsonResponse({'status': 'success', 'message': 'Código reenviado com sucesso!'})
+
+        if res.status_code in (400, 404):
+            return JsonResponse({
+                'status': 'success',
+                'message': 'Se o e-mail estiver pendente de confirmação, o código foi reenviado.',
+            })
 
         res_json = res.json() if res.content else {}
         return JsonResponse({'error': res_json.get('msg') or 'Falha ao reenviar código.'}, status=res.status_code)

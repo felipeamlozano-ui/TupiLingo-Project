@@ -46,32 +46,39 @@ _USE_SUPABASE_ENGINE: bool = (
     os.environ.get("USE_SUPABASE_QUIZ_ENGINE", "true").lower() == "true"
 )
 
-# Shims de Compatibilidade Backward (pipeline legado)
+# Shims de Compatibilidade Backward (pipeline legado) e Singletons Lazy Thread-Safe
 _db_instance = None
+_db_lock = threading.Lock()
 _embedder_instance = None
+_embedder_lock = threading.Lock()
+_rag_service_instance = None
+_rag_service_lock = threading.Lock()
 
 
 def get_db():
-    """Compat shim: retorna a instância singleton do SQLiteVectorDB."""
+    """Compat shim: retorna a instância singleton thread-safe do SQLiteVectorDB."""
     global _db_instance
     if _db_instance is None:
-        from nivelamento.services.vector_db import SQLiteVectorDB  # noqa: PLC0415
-        _db_instance = SQLiteVectorDB("vector_store.db")
+        with _db_lock:
+            if _db_instance is None:
+                from nivelamento.services.vector_db import SQLiteVectorDB  # noqa: PLC0415
+                _db_instance = SQLiteVectorDB("vector_store.db")
     return _db_instance
 
 
 def get_embedder():
-    """Compat shim: retorna o embedder para o pipeline legado."""
+    """Compat shim: retorna o embedder singleton thread-safe para o pipeline legado."""
     global _embedder_instance
     if _embedder_instance is None:
-        try:
-            import os
-            from fastembed import TextEmbedding  # noqa: PLC0415
-            cache_path = os.environ.get("FASTEMBED_CACHE_PATH", os.path.expanduser("~/.cache/huggingface/fastembed"))
-            _embedder_instance = TextEmbedding(model_name="BAAI/bge-small-en-v1.5", cache_dir=cache_path)
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("[rag_service] get_embedder() falhou: %s. Retornando None.", exc)
-            return None
+        with _embedder_lock:
+            if _embedder_instance is None:
+                try:
+                    from fastembed import TextEmbedding  # noqa: PLC0415
+                    cache_path = os.environ.get("FASTEMBED_CACHE_PATH", os.path.expanduser("~/.cache/huggingface/fastembed"))
+                    _embedder_instance = TextEmbedding(model_name="BAAI/bge-small-en-v1.5", cache_dir=cache_path)
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("[rag_service] get_embedder() falhou: %s. Retornando None.", exc)
+                    return None
     return _embedder_instance
 
 
@@ -91,13 +98,16 @@ except ImportError:
     from backend.pedagogico.nivelamento.irt_engine import IRTEngine  # type: ignore
 
 _irt_engine_instance: IRTEngine | None = None
+_irt_engine_lock = threading.Lock()
 
 
 def get_irt_engine() -> IRTEngine:
-    """Retorna a instância singleton do motor adaptativo TRI (Item Response Theory 3PL)."""
+    """Retorna a instância singleton thread-safe do motor adaptativo TRI (Item Response Theory 3PL)."""
     global _irt_engine_instance
     if _irt_engine_instance is None:
-        _irt_engine_instance = IRTEngine()
+        with _irt_engine_lock:
+            if _irt_engine_instance is None:
+                _irt_engine_instance = IRTEngine()
     return _irt_engine_instance
 
 
@@ -520,7 +530,7 @@ def replenish_pool_for_variante(variante_codigo: str, nivel_atual: int, count: i
             return
 
         key = _pool_key(variante_codigo, nivel_atual)
-        service = RAGService()
+        service = get_rag_service()
         pipe = r.pipeline(transaction=False)
         adicionados = 0
 
@@ -549,13 +559,27 @@ def replenish_pool_for_variante(variante_codigo: str, nivel_atual: int, count: i
 
 # ── RAGSERVICE PRINCIPAL ─────────────────────────────────────────────────────
 
+def get_rag_service() -> "RAGService":
+    """Retorna a instância singleton lazy, thread-safe e stateless de RAGService."""
+    return RAGService()
+
+
 class RAGService:
     """
     Gera questões de nivelamento para a interface pública do Flutter.
+    Singleton lazy thread-safe e stateless.
     Suporta tanto o endpoint legado (10 questões fixas) quanto o novo
     motor adaptativo TRI (Item Response Theory 3PL) com amostragem por
     Informação de Fisher e critério de parada dinâmico (SE < 0.30).
     """
+
+    def __new__(cls):
+        global _rag_service_instance
+        if _rag_service_instance is None:
+            with _rag_service_lock:
+                if _rag_service_instance is None:
+                    _rag_service_instance = super().__new__(cls)
+        return _rag_service_instance
 
     @classmethod
     def get_irt_engine(cls) -> IRTEngine:

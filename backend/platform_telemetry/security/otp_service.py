@@ -1,9 +1,12 @@
 import hashlib
 import hmac
 import logging
-import random
+import secrets
+import threading
 import time
+from http import cookiejar
 from typing import Dict, Any, Tuple, Optional
+import requests
 from django.core.mail import send_mail
 from django.conf import settings
 from app.ai.ping_race import get_redis_client
@@ -20,6 +23,38 @@ OTP_TTL_SECONDS = 300  # 5 minutos
 _memory_store = {}
 
 
+class _NoCookiePolicy(cookiejar.DefaultCookiePolicy):
+    def set_ok(self, cookie, request):
+        return False
+
+    def return_ok(self, cookie, request):
+        return False
+
+
+_ORIG_REQUESTS_POST = requests.post
+_http_session: Optional[requests.Session] = None
+_http_session_lock = threading.Lock()
+
+
+def _get_http_session() -> requests.Session:
+    """Retorna Session apenas para pool TLS/TCP, sem armazenar ou compartilhar cookies."""
+    global _http_session
+    if _http_session is None:
+        with _http_session_lock:
+            if _http_session is None:
+                sess = requests.Session()
+                sess.cookies.set_policy(_NoCookiePolicy())
+                _http_session = sess
+    return _http_session
+
+
+def _http_post(url: str, *, headers: dict, json: dict, timeout: int | float):
+    """Executa POST usando pool TLS/TCP, respeitando mocks de requests.post em testes."""
+    if requests.post is not _ORIG_REQUESTS_POST:
+        return requests.post(url, headers=headers, json=json, timeout=timeout)
+    return _get_http_session().post(url, headers=headers, json=json, timeout=timeout)
+
+
 def _get_ip_hash(ip_address: str) -> str:
     """Gera hash SHA-256 anônimo do IP para rate limiting estrito Zero-PII."""
     salt = getattr(settings, 'SECRET_KEY', 'tupilingo_security_salt')[:16]
@@ -32,6 +67,7 @@ def request_otp(email: str, client_ip: str, passcode: str = "") -> Tuple[bool, s
     Retorna: (sucesso: bool, mensagem: str, status_code: int, dev_code: Optional[str])
     """
     import os
+    email = (email or "").strip().lower()
     expected_passcode = getattr(settings, 'DEV_MASTER_PASSCODE', None) or os.environ.get('DEV_MASTER_PASSCODE', '')
     if not expected_passcode:
         logger.error("[OTP Security] DEV_MASTER_PASSCODE não configurado no ambiente do servidor.")
@@ -41,7 +77,8 @@ def request_otp(email: str, client_ip: str, passcode: str = "") -> Tuple[bool, s
         logger.warning(f"[OTP Security] Master Passcode ausente ou incorreto para {email}")
         return False, "Master Passcode ausente ou incorreto.", 401, None
 
-    if email.lower().strip() != ALLOWED_DEV_EMAIL.lower():
+    email = (email or "").strip().lower()
+    if email != ALLOWED_DEV_EMAIL.lower():
         logger.warning(f"[OTP Security] Tentativa de emissão de OTP para email não autorizado: {email}")
         return False, "Acesso negado: email não autorizado para funções de desenvolvedor.", 403, None
 
@@ -69,8 +106,8 @@ def request_otp(email: str, client_ip: str, passcode: str = "") -> Tuple[bool, s
         if now < cooldown_time:
             return False, f"Aguarde o cooldown de reenvio ({int(cooldown_time - now)}s).", 429, None
 
-    # 3. Geração de código de 6 dígitos seguro
-    code = f"{random.randint(100000, 999999)}"
+    # 3. Geração de código de 6 dígitos criptograficamente seguro
+    code = f"{secrets.randbelow(900000) + 100000}"
 
     # 4. Gravação atômica no Redis
     if r:
@@ -125,9 +162,7 @@ def _send_supabase_otp(email: str) -> bool:
     Garante que o template com o código numérico de 6 dígitos ({{ .Token }}) seja enviado,
     eliminando qualquer envio indesejado de Magic Links.
     """
-    import requests
-    from django.conf import settings
-
+    email = (email or "").strip().lower()
     supabase_url = getattr(settings, 'SUPABASE_URL', '')
     service_key = getattr(settings, 'SUPABASE_SERVICE_ROLE_KEY', '')
     if not supabase_url or not service_key:
@@ -164,14 +199,14 @@ def _send_supabase_otp(email: str) -> bool:
             'Authorization': f"Bearer {service_key}",
             'Content-Type': 'application/json',
         }
-        res = requests.post(url, headers=headers, json={'type': 'signup', 'email': email}, timeout=6)
+        res = _http_post(url, headers=headers, json={'type': 'signup', 'email': email}, timeout=6)
         if res.status_code == 200:
             logger.info(f"[OTP Security] Supabase OTP (signup verification) despachado com sucesso para {email}.")
             return True
 
         # Fallback para recover caso signup retorne status diferente
         url_rec = f"{supabase_url.rstrip('/')}/auth/v1/recover"
-        res_rec = requests.post(url_rec, headers=headers, json={'email': email}, timeout=6)
+        res_rec = _http_post(url_rec, headers=headers, json={'email': email}, timeout=6)
         if res_rec.status_code == 200:
             logger.info(f"[OTP Security] Supabase OTP (recovery verification) despachado com sucesso para {email}.")
             return True
@@ -185,7 +220,7 @@ def _send_supabase_otp(email: str) -> bool:
 
 def _verify_supabase_otp(email: str, code: str) -> bool:
     """Valida o código OTP numérico de 6 dígitos no Supabase GoTrue Auth (signup ou recovery)."""
-    import requests
+    email = (email or "").strip().lower()
     supabase_url = getattr(settings, 'SUPABASE_URL', '')
     service_key = getattr(settings, 'SUPABASE_SERVICE_ROLE_KEY', '')
     if not supabase_url or not service_key:
@@ -198,7 +233,7 @@ def _verify_supabase_otp(email: str, code: str) -> bool:
             'Content-Type': 'application/json',
         }
         for otp_type in ['signup', 'recovery', 'email']:
-            res = requests.post(
+            res = _http_post(
                 url,
                 headers=headers,
                 json={'type': otp_type, 'email': email, 'token': code.strip()},
@@ -218,7 +253,8 @@ def verify_otp(email: str, code: str, client_ip: str) -> Tuple[bool, str, int, O
     Valida código OTP com limite estrito de 5 falhas, destruição imediata e rate limiting.
     Retorna: (sucesso: bool, mensagem: str, status_code: int, session_token: Optional[str])
     """
-    if email.lower().strip() != ALLOWED_DEV_EMAIL.lower():
+    email = (email or "").strip().lower()
+    if email != ALLOWED_DEV_EMAIL.lower():
         return False, "Email não autorizado.", 403, None
 
     r = get_redis_client()
@@ -280,8 +316,7 @@ def verify_otp(email: str, code: str, client_ip: str) -> Tuple[bool, str, int, O
         _memory_store.pop(f"attempts:{email}", None)
 
     # 5. Emissão de token de sessão de desenvolvedor (30 minutos)
-    raw_token = f"{email}:{time.time()}:{random.random()}"
-    session_token = hashlib.sha256(raw_token.encode('utf-8')).hexdigest()
+    session_token = secrets.token_hex(32)
 
     if r:
         r.set(f"dev_session:{session_token}", email, ex=1800)

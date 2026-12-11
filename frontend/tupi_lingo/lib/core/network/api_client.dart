@@ -1,9 +1,16 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:tupi_lingo/core/platform/platform_web_bridge.dart';
 import 'package:tupi_lingo/core/network/api_cache_manager.dart';
 import 'package:tupi_lingo/core/security/session_manager.dart';
+import 'package:tupi_lingo/core/network/api_client.dart'
+    if (dart.library.io) 'package:tupi_lingo/core/network/pinned_http_client.dart'
+    as pinned_transport;
+
+/// Fallback web-safe quando `dart.library.io` não está disponível.
+http.Client createPinnedHttpClient() => http.Client();
 
 /// Exceção lançada quando a sessão do Supabase expira e não pode ser renovada.
 class SessionExpiredException implements Exception {
@@ -18,8 +25,11 @@ class SessionExpiredException implements Exception {
 /// renovação automática de sessão JWT (FLUTTER-001), pool de conexões persistentes (Keep-Alive)
 /// e proteção com disjuntor (Circuit Breaker) para resiliência de rede.
 class ApiClient {
-  /// Instância reutilizável singleton de http.Client que mantém conexões TCP/TLS ativas (Keep-Alive)
-  static final http.Client _client = http.Client();
+  /// Instância reutilizável singleton de http.Client que mantém conexões TCP/TLS ativas (Keep-Alive).
+  /// Fora do Web, utiliza [PinnedHttpClient] com validação SPKI SHA-256.
+  static final http.Client _client = kIsWeb
+      ? http.Client()
+      : pinned_transport.createPinnedHttpClient();
 
   /// Timeout padrão para requisições de API (30s)
   static const Duration defaultTimeout = Duration(seconds: 30);

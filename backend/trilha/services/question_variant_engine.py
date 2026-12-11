@@ -115,6 +115,7 @@ class QuestionVariantEngine:
             pass
 
         now_ts = int(time.time())
+        exposures_to_create: List[ItemExposure] = []
 
         for ex in exercicios_qs:
             versoes = list(ex.versoes.all())
@@ -264,16 +265,20 @@ class QuestionVariantEngine:
             item_dict['variant_token'] = self.generate_token(token_data)
             items.append(item_dict)
 
-            # Registra a exposição inicial
-            try:
-                ItemExposure.objects.create(
+            exposures_to_create.append(
+                ItemExposure(
                     user=user,
                     exercicio=ex,
                     versao=selected_versao,
                     shown_at=timezone.now(),
                 )
+            )
+
+        if exposures_to_create:
+            try:
+                ItemExposure.objects.bulk_create(exposures_to_create)
             except Exception as e:
-                logger.error("Falha ao registrar ItemExposure para user %s: %s", user.id, e)
+                logger.error("Falha ao registrar ItemExposure em lote para user %s: %s", user.id, e)
 
         return items
 

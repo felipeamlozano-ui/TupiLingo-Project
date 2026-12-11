@@ -4,6 +4,60 @@ import 'package:cryptography/cryptography.dart';
 import 'package:flutter/foundation.dart';
 import 'package:tupi_lingo/core/security/secure_vault.dart';
 
+const int _aesGcmIsolateThresholdBytes = 4096;
+
+Future<String> _encryptAesGcmIsolate(Map<String, dynamic> params) async {
+  final keyBytes = params['keyBytes'] as List<int>;
+  final clearBytes = params['clearBytes'] as Uint8List;
+  final aesGcm = AesGcm.with256bits();
+  final secretKey = SecretKey(keyBytes);
+  final nonce = aesGcm.newNonce();
+
+  final secretBox = await aesGcm.encrypt(
+    clearBytes,
+    secretKey: secretKey,
+    nonce: nonce,
+  );
+
+  final combined = Uint8List(
+    secretBox.nonce.length + secretBox.mac.bytes.length + secretBox.cipherText.length,
+  );
+  int offset = 0;
+  combined.setRange(offset, offset + secretBox.nonce.length, secretBox.nonce);
+  offset += secretBox.nonce.length;
+  combined.setRange(offset, offset + secretBox.mac.bytes.length, secretBox.mac.bytes);
+  offset += secretBox.mac.bytes.length;
+  combined.setRange(offset, offset + secretBox.cipherText.length, secretBox.cipherText);
+
+  return 'AES256GCM_V1:${base64Encode(combined)}';
+}
+
+Future<String?> _decryptAesGcmIsolate(Map<String, dynamic> params) async {
+  try {
+    final keyBytes = params['keyBytes'] as List<int>;
+    final nonce = params['nonce'] as Uint8List;
+    final macBytes = params['macBytes'] as Uint8List;
+    final cipherText = params['cipherText'] as Uint8List;
+
+    final aesGcm = AesGcm.with256bits();
+    final secretKey = SecretKey(keyBytes);
+    final secretBox = SecretBox(
+      cipherText,
+      nonce: nonce,
+      mac: Mac(macBytes),
+    );
+
+    final clearBytes = await aesGcm.decrypt(
+      secretBox,
+      secretKey: secretKey,
+    );
+
+    return utf8.decode(clearBytes);
+  } catch (_) {
+    return null;
+  }
+}
+
 /// Motor criptográfico seguro do TupiLingo para proteção de dados em repouso e trânsito.
 ///
 /// Arquitetura:
@@ -80,8 +134,16 @@ class CryptoEngine {
   Future<String> encryptAesGcm(String plaintext) async {
     try {
       final keyBytes = await _getMasterKeyBytes();
+      final clearBytes = Uint8List.fromList(utf8.encode(plaintext));
+
+      if (clearBytes.length > _aesGcmIsolateThresholdBytes) {
+        return await compute(_encryptAesGcmIsolate, <String, dynamic>{
+          'keyBytes': keyBytes,
+          'clearBytes': clearBytes,
+        });
+      }
+
       final secretKey = SecretKey(keyBytes);
-      final clearBytes = utf8.encode(plaintext);
 
       // Gera nonce aleatório de 12 bytes (96 bits) recomendado para GCM
       final nonce = _aesGcm.newNonce();
@@ -108,18 +170,18 @@ class CryptoEngine {
 
       return '$_payloadPrefixV1${base64Encode(combined)}';
     } catch (e) {
-      debugPrint('[CryptoEngine] Erro fatal ao cifrar dados AES-GCM: $e');
+      debugPrint('[CryptoEngine] Erro fatal ao cifrar dados AES-GCM.');
       rethrow;
     }
   }
 
   /// Decifra payload AES-256-GCM verificando a tag de autenticação.
-  /// Se o payload estiver adulterado ou a chave for incorreta, falha na verificação de MAC.
+  /// Se o payload estiver adulterado, sem o prefixo esperado ou com chave incorreta, falha retornando null.
   Future<String?> decryptAesGcm(String payload) async {
     try {
       if (!payload.startsWith(_payloadPrefixV1)) {
-        // Fallback defensivo para migração suave se payload não foi cifrado
-        return payload;
+        debugPrint('[CryptoEngine] Payload rejeitado: prefixo AES256GCM_V1 ausente.');
+        return null;
       }
 
       final rawBase64 = payload.substring(_payloadPrefixV1.length);
@@ -135,6 +197,16 @@ class CryptoEngine {
       final cipherText = combined.sublist(28);
 
       final keyBytes = await _getMasterKeyBytes();
+
+      if (cipherText.length > _aesGcmIsolateThresholdBytes) {
+        return await compute(_decryptAesGcmIsolate, <String, dynamic>{
+          'keyBytes': keyBytes,
+          'nonce': nonce,
+          'macBytes': macBytes,
+          'cipherText': cipherText,
+        });
+      }
+
       final secretKey = SecretKey(keyBytes);
 
       final secretBox = SecretBox(
@@ -149,8 +221,8 @@ class CryptoEngine {
       );
 
       return utf8.decode(clearBytes);
-    } catch (e) {
-      debugPrint('[CryptoEngine] Falha ao decifrar ou autenticar dados (possível adulteração): $e');
+    } catch (_) {
+      debugPrint('[CryptoEngine] Falha ao decifrar ou autenticar dados (possível adulteração).');
       return null;
     }
   }

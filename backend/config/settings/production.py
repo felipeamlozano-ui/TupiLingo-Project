@@ -10,6 +10,27 @@ from .base import *
 
 DEBUG = config('DEBUG', default=False, cast=bool)
 
+_INSECURE_SECRET_KEYS = {
+    '',
+    'django-insecure-tupilingo-dev-key-change-in-prod-2026',
+}
+_INSECURE_JWT_SECRETS = {
+    '',
+    'super_secret_jwt_tupilingo_key_2026_dev',
+}
+
+SECRET_KEY = config('SECRET_KEY', default='').strip()
+if SECRET_KEY in _INSECURE_SECRET_KEYS or SECRET_KEY.startswith('django-insecure-'):
+    raise ImproperlyConfigured(
+        'SECRET_KEY must be set to a secure non-default value in production.'
+    )
+
+SUPABASE_JWT_SECRET = config('SUPABASE_JWT_SECRET', default='').strip()
+if SUPABASE_JWT_SECRET in _INSECURE_JWT_SECRETS:
+    raise ImproperlyConfigured(
+        'SUPABASE_JWT_SECRET must be set to a secure non-default value in production.'
+    )
+
 import re
 
 # Hosts permitidos em produção: aceita domínios configurados no .env
@@ -19,8 +40,8 @@ if _allowed_hosts_raw == '*':
 else:
     ALLOWED_HOSTS = [s.strip() for s in _allowed_hosts_raw.split(',') if s.strip()]
 
-# Garante que 127.0.0.1, localhost e domínios de deploy (.vercel.app, .fly.dev, .railway.app) estejam sempre presentes
-for _h in ('127.0.0.1', 'localhost', '.vercel.app', '.fly.dev', '.railway.app'):
+# Garante que 127.0.0.1, localhost e .vercel.app estejam presentes sem abrir wildcards amplos de outros PaaS
+for _h in ('127.0.0.1', 'localhost', '.vercel.app'):
     if _h not in ALLOWED_HOSTS:
         ALLOWED_HOSTS.append(_h)
 
@@ -50,23 +71,22 @@ if 'https://felipeamlozano-ui.github.io' not in CSRF_TRUSTED_ORIGINS:
     CSRF_TRUSTED_ORIGINS.append('https://felipeamlozano-ui.github.io')
 if 'https://*.vercel.app' not in CSRF_TRUSTED_ORIGINS:
     CSRF_TRUSTED_ORIGINS.append('https://*.vercel.app')
-if 'https://*.fly.dev' not in CSRF_TRUSTED_ORIGINS:
-    CSRF_TRUSTED_ORIGINS.append('https://*.fly.dev')
-if 'https://*.railway.app' not in CSRF_TRUSTED_ORIGINS:
-    CSRF_TRUSTED_ORIGINS.append('https://*.railway.app')
+for _vercel_env_host in (os.environ.get('VERCEL_URL', ''), os.environ.get('VERCEL_PROJECT_PRODUCTION_URL', '')):
+    _clean_vh = _vercel_env_host.replace('https://', '').replace('http://', '').strip('/')
+    if _clean_vh:
+        _vercel_origin = f'https://{_clean_vh}'
+        if _vercel_origin not in CSRF_TRUSTED_ORIGINS:
+            CSRF_TRUSTED_ORIGINS.append(_vercel_origin)
 if CLOUDFLARE_TUNNEL_DOMAIN:
     cf_origin = f"https://{CLOUDFLARE_TUNNEL_DOMAIN.replace('https://', '').replace('http://', '').strip('/')}"
     if cf_origin not in CSRF_TRUSTED_ORIGINS:
         CSRF_TRUSTED_ORIGINS.append(cf_origin)
 
-# CORS para requisições em produção (herda origens de base.py incluindo github.io e trycloudflare)
-CORS_ALLOWED_ORIGIN_REGEXES = list(CORS_ALLOWED_ORIGIN_REGEXES)
-if r'^https:\/\/[a-zA-Z0-9-]+\.vercel\.app$' not in CORS_ALLOWED_ORIGIN_REGEXES:
-    CORS_ALLOWED_ORIGIN_REGEXES.append(r'^https:\/\/[a-zA-Z0-9-]+\.vercel\.app$')
-if r'^https:\/\/[a-zA-Z0-9-]+\.fly\.dev$' not in CORS_ALLOWED_ORIGIN_REGEXES:
-    CORS_ALLOWED_ORIGIN_REGEXES.append(r'^https:\/\/[a-zA-Z0-9-]+\.fly\.dev$')
-if r'^https:\/\/[a-zA-Z0-9-]+\.railway\.app$' not in CORS_ALLOWED_ORIGIN_REGEXES:
-    CORS_ALLOWED_ORIGIN_REGEXES.append(r'^https:\/\/[a-zA-Z0-9-]+\.railway\.app$')
+# CORS estrito para produção (sem wildcards de localhost, trycloudflare genérico ou github.io genérico)
+CORS_ALLOWED_ORIGIN_REGEXES = [
+    r'^https:\/\/felipeamlozano-ui\.github\.io$',
+    r'^https:\/\/[a-zA-Z0-9-]+\.vercel\.app$',
+]
 if CLOUDFLARE_TUNNEL_DOMAIN:
     cf_clean = CLOUDFLARE_TUNNEL_DOMAIN.replace('https://', '').replace('http://', '').strip('/')
     if cf_clean:

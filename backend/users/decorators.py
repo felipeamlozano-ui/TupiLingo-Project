@@ -7,6 +7,7 @@ e anexa as informações do usuário autenticado a `request.user_data`.
 import hashlib
 import json
 import logging
+import threading
 import time
 from functools import wraps
 from urllib.request import Request, urlopen
@@ -27,9 +28,39 @@ jwks_url = f"{supabase_url}/auth/v1/.well-known/jwks.json"
 
 # Inicializa cliente JWKS para projetos com chaves assimétricas (RS256/ES256)
 try:
-    jwks_client = PyJWKClient(jwks_url, cache_keys=True)
+    jwks_client = PyJWKClient(jwks_url, cache_keys=True, cache_jwk_set=True, lifespan=300)
+except TypeError:
+    try:
+        jwks_client = PyJWKClient(jwks_url, cache_keys=True)
+    except Exception:
+        jwks_client = None
 except Exception:
     jwks_client = None
+
+_JWKS_CACHE_TTL_SECONDS = 300
+_jwks_key_cache: dict[str, tuple[object, float]] = {}
+_jwks_cache_lock = threading.Lock()
+
+
+def _get_jwks_signing_key(token: str):
+    """Obtém a chave de assinatura JWKS com cache em memória de TTL curto (300s)."""
+    if jwks_client is None:
+        return None
+    header = jwt.get_unverified_header(token)
+    kid = header.get('kid') or ''
+    now = time.monotonic()
+
+    if kid:
+        with _jwks_cache_lock:
+            cached = _jwks_key_cache.get(kid)
+            if cached and cached[1] > now:
+                return cached[0]
+
+    signing_key = jwks_client.get_signing_key_from_jwt(token)
+    if kid and signing_key is not None:
+        with _jwks_cache_lock:
+            _jwks_key_cache[kid] = (signing_key, now + _JWKS_CACHE_TTL_SECONDS)
+    return signing_key
 
 
 def _validate_with_supabase_api(token: str) -> dict | None:
@@ -48,13 +79,16 @@ def _validate_with_supabase_api(token: str) -> dict | None:
                 if not user_id:
                     return None
                 email = data.get('email', '')
-                if not email and isinstance(data.get('user_metadata'), dict):
-                    email = data['user_metadata'].get('email', '')
+                app_metadata = data.get('app_metadata') if isinstance(data.get('app_metadata'), dict) else {}
+                if not email:
+                    email = app_metadata.get('email', '')
                 return {
                     'sub': user_id,
                     'email': email,
+                    'role': data.get('role', 'authenticated'),
+                    'aud': data.get('aud', 'authenticated'),
                     'user_metadata': data.get('user_metadata', {}),
-                    'app_metadata': data.get('app_metadata', {}),
+                    'app_metadata': app_metadata,
                     'exp': time.time() + 300,
                 }
     except Exception as exc:
@@ -97,23 +131,32 @@ def supabase_auth_required(view_func):
             alg = unverified_header.get('alg', 'HS256')
 
             active_secret = getattr(settings, 'SUPABASE_JWT_SECRET', None) or supabase_jwt_secret
+            decode_options = {"verify_aud": True, "verify_exp": True, "verify_signature": True}
             if alg == 'HS256' and active_secret:
                 payload = jwt.decode(
                     token,
                     active_secret,
                     algorithms=['HS256'],
-                    options={"verify_aud": False},
+                    audience="authenticated",
+                    options=decode_options,
                     leeway=60,
                 )
             elif alg in ['RS256', 'ES256'] and jwks_client is not None:
-                signing_key = jwks_client.get_signing_key_from_jwt(token)
+                signing_key = _get_jwks_signing_key(token)
                 payload = jwt.decode(
                     token,
                     signing_key.key,
                     algorithms=['RS256', 'ES256'],
-                    options={"verify_aud": False},
+                    audience="authenticated",
+                    options=decode_options,
                     leeway=60,
                 )
+        except jwt.InvalidAudienceError:
+            logger.warning("Rejeitando token JWT com aud incompatível.")
+            return JsonResponse({'error': 'Finalidade do token incompatível com acesso autenticado.'}, status=401)
+        except jwt.ExpiredSignatureError:
+            logger.warning("Rejeitando token JWT expirado.")
+            return JsonResponse({'error': 'Token inválido ou expirado.'}, status=401)
         except Exception as e:
             logger.debug("Tentativa local de decodificação falhou (%s), tentando validação direta...", e)
 
@@ -133,7 +176,7 @@ def supabase_auth_required(view_func):
 
         role = payload.get('role')
         aud = payload.get('aud')
-        if role == 'anon' or (role and role != 'authenticated'):
+        if role != 'authenticated':
             logger.warning("Rejeitando token JWT com role não autorizada: %s", role)
             return JsonResponse({'error': 'Credencial anônima ou não autorizada para este recurso.'}, status=401)
 
@@ -141,8 +184,6 @@ def supabase_auth_required(view_func):
             logger.warning("Rejeitando token JWT com aud incompatível: %s", aud)
             return JsonResponse({'error': 'Finalidade do token incompatível com acesso autenticado.'}, status=401)
 
-        if not payload.get('email') and isinstance(payload.get('user_metadata'), dict):
-            payload['email'] = payload['user_metadata'].get('email', '')
         if not payload.get('email') and isinstance(payload.get('app_metadata'), dict):
             payload['email'] = payload['app_metadata'].get('email', '')
 

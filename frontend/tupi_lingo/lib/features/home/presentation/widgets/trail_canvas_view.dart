@@ -66,35 +66,47 @@ class TrailCanvasView extends StatelessWidget {
                   children: [
                     if (isTarget && pulseController != null)
                       RepaintBoundary(
-                        child: AnimatedBuilder(
-                          animation: pulseController!,
-                          builder: (ctx, _) {
-                            final val = pulseController?.value ?? 0.0;
-                            return Container(
-                              width: 86 + (val * 18),
-                              height: 86 + (val * 18),
+                        child: TickerMode(
+                          enabled: true,
+                          child: AnimatedBuilder(
+                            animation: pulseController!,
+                            child: Container(
+                              width: 86,
+                              height: 86,
                               decoration: BoxDecoration(
                                 shape: BoxShape.circle,
-                                color: const Color(0xFFFFB300).withValues(alpha: 0.32 - (val * 0.18)),
+                                color: const Color(0xFFFFB300).withValues(alpha: 0.32),
                                 boxShadow: [
                                   BoxShadow(
-                                    color: const Color(0xFFFFD54F).withValues(alpha: 0.40 - (val * 0.20)),
-                                    blurRadius: 18 + (val * 8),
+                                    color: const Color(0xFFFFD54F).withValues(alpha: 0.40),
+                                    blurRadius: 18,
                                     spreadRadius: 2,
                                   ),
                                 ],
                               ),
-                            );
-                          },
+                            ),
+                            builder: (ctx, child) {
+                              final val = pulseController?.value ?? 0.0;
+                              return Transform.scale(
+                                scale: 1.0 + (val * 0.21),
+                                child: Opacity(
+                                  opacity: (1.0 - (val * 0.55)).clamp(0.0, 1.0),
+                                  child: child,
+                                ),
+                              );
+                            },
+                          ),
                         ),
                       ),
                     if (isTarget && floatController != null)
                       Positioned(
                         top: -36,
                         child: RepaintBoundary(
-                          child: AnimatedBuilder(
-                            animation: floatController!,
-                            child: Container(
+                          child: TickerMode(
+                            enabled: true,
+                            child: AnimatedBuilder(
+                              animation: floatController!,
+                              child: Container(
                               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
                               decoration: BoxDecoration(
                                 gradient: const LinearGradient(
@@ -139,6 +151,7 @@ class TrailCanvasView extends StatelessWidget {
                                 child: child,
                               );
                             },
+                            ),
                           ),
                         ),
                       ),

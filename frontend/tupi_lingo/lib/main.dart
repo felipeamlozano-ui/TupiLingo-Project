@@ -24,6 +24,7 @@ import 'package:tupi_lingo/core/audio/audio_manager.dart';
 import 'package:tupi_lingo/core/network/api_cache_manager.dart';
 import 'package:tupi_lingo/features/dashboard/data/repositories/dashboard_repository_impl.dart';
 import 'package:tupi_lingo/core/security/session_manager.dart';
+import 'package:tupi_lingo/core/security/security_guard.dart';
 import 'package:tupi_lingo/features/onboarding/presentation/intro_flow_screen.dart';
 
 Future<void> main() async {
@@ -83,11 +84,7 @@ API_URL=${const String.fromEnvironment('API_URL')}
     dotenv.env['API_URL'] = 'http://127.0.0.1:8000';
   }
 
-  // Autodescoberta dinâmica antecipada do backend (local ou túnel Cloudflare via Supabase Storage)
-  // Garante que novos usuários não logados e fluxos de cadastro já recebam o endpoint ativo no boot.
-  try {
-    await AppConfig.discoverWorkingBackendUrl();
-  } catch (_) {}
+  // A autodescoberta dinâmica do backend roda em background pós-runApp para não bloquear o boot.
 
   final supabaseUrl = dotenv.env['SUPABASE_URL'];
   final supabaseKey = dotenv.env['SUPABASE_ANON_KEY'];
@@ -142,6 +139,9 @@ API_URL=${const String.fromEnvironment('API_URL')}
   unawaited(AppLogger.instance.init());
 
   runApp(const ProviderScope(child: MyApp()));
+
+  // Autodescoberta assíncrona do backend após runApp para inicialização instantânea da UI
+  unawaited(AppConfig.discoverWorkingBackendUrl().catchError((_) => AppConfig.backendBaseUrl));
 }
 
 class AuthGate extends StatefulWidget {
@@ -165,6 +165,20 @@ class _AuthGateState extends State<AuthGate> {
   }
 
   Future<void> _checkAuth() async {
+    if (mounted) setState(() => _loadingMessage = 'Verificando integridade...');
+
+    // Auditoria de integridade em runtime antes de acessar qualquer dado protegido
+    final securityReport = await SecurityGuard.auditDeviceIntegrity();
+    await SecurityGuard.enforcePolicy(securityReport);
+    if (securityReport.threatLevel == SecurityThreatLevel.compromised) {
+      await SessionManager.instance.clearSession();
+      await ApiCacheManager.instance.clearAll();
+      if (mounted) {
+        Navigator.pushReplacementNamed(context, '/welcome');
+      }
+      return;
+    }
+
     if (mounted) setState(() => _loadingMessage = 'Validando sessão...');
 
     // Validação resiliente: recupera de cache se necessário, faz refresh antecipado

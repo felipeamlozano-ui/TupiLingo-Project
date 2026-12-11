@@ -64,203 +64,209 @@ class _MascotAvatarState extends State<MascotAvatar> with SingleTickerProviderSt
   Widget build(BuildContext context) {
     return Semantics(
       label: 'Mascote Tupi: ${widget.mood.name}',
-      child: AnimatedBuilder(
-        animation: _animController,
-        builder: (context, child) {
-          double dy = 0.0;
-          double rotation = 0.0;
-
-          if (widget.animate) {
-            final t = _animController.value;
-            switch (widget.mood) {
-              case MascotMood.celebrating:
-                dy = -10.0 * math.sin(t * math.pi);
-                rotation = 0.05 * math.sin(t * math.pi * 2);
-                break;
-              case MascotMood.talking:
-                dy = -3.0 * math.sin(t * math.pi);
-                break;
-              case MascotMood.happy:
-                dy = -5.0 * math.sin(t * math.pi);
-                rotation = 0.03 * math.sin(t * math.pi);
-                break;
-              case MascotMood.thinking:
-                rotation = 0.04;
-                dy = -2.0 * math.sin(t * math.pi);
-                break;
-              case MascotMood.idle:
-                dy = -2.5 * math.sin(t * math.pi);
-                break;
-            }
-          }
-
-          return Transform.translate(
-            offset: Offset(0, dy),
-            child: Transform.rotate(
-              angle: rotation,
-              child: SizedBox(
-                width: widget.size,
-                height: widget.size,
-                child: FittedBox(
-                  fit: BoxFit.contain,
-                  child: SizedBox(
-                    width: 150,
-                    height: 150,
-                    child: Stack(
-                      alignment: Alignment.center,
-                      clipBehavior: Clip.none,
-                      children: [
-                        // Orelhas
-                        Positioned(
-                          top: 10,
-                          left: 12,
-                          child: Container(
-                            width: 34,
-                            height: 34,
-                            decoration: const BoxDecoration(
-                              color: Color(0xFF7A4A22),
-                              shape: BoxShape.circle,
-                            ),
+      child: RepaintBoundary(
+        child: TickerMode(
+          enabled: widget.animate,
+          child: AnimatedBuilder(
+            animation: _animController,
+            child: SizedBox(
+              width: widget.size,
+              height: widget.size,
+              child: FittedBox(
+                fit: BoxFit.contain,
+                child: SizedBox(
+                  width: 150,
+                  height: 150,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    clipBehavior: Clip.none,
+                    children: [
+                      // Orelhas
+                      Positioned(
+                        top: 10,
+                        left: 12,
+                        child: Container(
+                          width: 34,
+                          height: 34,
+                          decoration: const BoxDecoration(
+                            color: Color(0xFF7A4A22),
+                            shape: BoxShape.circle,
                           ),
                         ),
-                        Positioned(
-                          top: 10,
-                          right: 12,
-                          child: Container(
-                            width: 34,
-                            height: 34,
-                            decoration: const BoxDecoration(
-                              color: Color(0xFF7A4A22),
-                              shape: BoxShape.circle,
-                            ),
+                      ),
+                      Positioned(
+                        top: 10,
+                        right: 12,
+                        child: Container(
+                          width: 34,
+                          height: 34,
+                          decoration: const BoxDecoration(
+                            color: Color(0xFF7A4A22),
+                            shape: BoxShape.circle,
                           ),
                         ),
+                      ),
 
-                        // Corpo / Cabeça arredondada
-                        Positioned(
-                          top: 22,
-                          child: Container(
-                            width: 116,
-                            height: 112,
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFD97900),
-                              borderRadius: BorderRadius.circular(38),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Colors.black.withValues(alpha: 0.15),
-                                  blurRadius: 14,
-                                  offset: const Offset(0, 6),
+                      // Corpo / Cabeça arredondada
+                      Positioned(
+                        top: 22,
+                        child: Container(
+                          width: 116,
+                          height: 112,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFD97900),
+                            borderRadius: BorderRadius.circular(38),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: 0.15),
+                                blurRadius: 14,
+                                offset: const Offset(0, 6),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+
+                      // Olhos
+                      Positioned(
+                        top: 52,
+                        left: 36,
+                        child: _buildEye(widget.mood),
+                      ),
+                      Positioned(
+                        top: 52,
+                        right: 36,
+                        child: _buildEye(widget.mood),
+                      ),
+
+                      // Bochechas rosadas
+                      Positioned(
+                        top: 76,
+                        left: 28,
+                        child: Container(
+                          width: 14,
+                          height: 8,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFFA4A4).withValues(alpha: 0.8),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                        ),
+                      ),
+                      Positioned(
+                        top: 76,
+                        right: 28,
+                        child: Container(
+                          width: 14,
+                          height: 8,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFFA4A4).withValues(alpha: 0.8),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                        ),
+                      ),
+
+                      // Focinho
+                      Positioned(
+                        top: 78,
+                        child: Container(
+                          width: 52,
+                          height: 34,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF6B3B1F),
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                      ),
+
+                      // Nariz
+                      Positioned(
+                        top: 84,
+                        child: Container(
+                          width: 14,
+                          height: 8,
+                          decoration: BoxDecoration(
+                            color: Colors.black,
+                            borderRadius: BorderRadius.circular(3),
+                          ),
+                        ),
+                      ),
+
+                      // Boca / Expressão
+                      Positioned(
+                        top: 94,
+                        child: _buildMouth(widget.mood),
+                      ),
+
+                      // Faixa de pena indígena sutil na testa (adereço ancestral sagrado)
+                      Positioned(
+                        top: 14,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF0E5D4E),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.eco_rounded, size: 10, color: Color(0xFFFFD166)),
+                              SizedBox(width: 2),
+                              Text(
+                                'TUPI',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 8,
+                                  fontWeight: FontWeight.w900,
+                                  letterSpacing: 0.8,
                                 ),
-                              ],
-                            ),
+                              ),
+                            ],
                           ),
                         ),
-
-                        // Olhos
-                        Positioned(
-                          top: 52,
-                          left: 36,
-                          child: _buildEye(widget.mood),
-                        ),
-                        Positioned(
-                          top: 52,
-                          right: 36,
-                          child: _buildEye(widget.mood),
-                        ),
-
-                        // Bochechas rosadas
-                        Positioned(
-                          top: 76,
-                          left: 28,
-                          child: Container(
-                            width: 14,
-                            height: 8,
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFFFA4A4).withValues(alpha: 0.8),
-                              borderRadius: BorderRadius.circular(4),
-                            ),
-                          ),
-                        ),
-                        Positioned(
-                          top: 76,
-                          right: 28,
-                          child: Container(
-                            width: 14,
-                            height: 8,
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFFFA4A4).withValues(alpha: 0.8),
-                              borderRadius: BorderRadius.circular(4),
-                            ),
-                          ),
-                        ),
-
-                        // Focinho
-                        Positioned(
-                          top: 78,
-                          child: Container(
-                            width: 52,
-                            height: 34,
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF6B3B1F),
-                              borderRadius: BorderRadius.circular(14),
-                            ),
-                          ),
-                        ),
-
-                        // Nariz
-                        Positioned(
-                          top: 84,
-                          child: Container(
-                            width: 14,
-                            height: 8,
-                            decoration: BoxDecoration(
-                              color: Colors.black,
-                              borderRadius: BorderRadius.circular(3),
-                            ),
-                          ),
-                        ),
-
-                        // Boca / Expressão
-                        Positioned(
-                          top: 94,
-                          child: _buildMouth(widget.mood),
-                        ),
-
-                        // Faixa de pena indígena sutil na testa (adereço ancestral sagrado)
-                        Positioned(
-                          top: 14,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF0E5D4E),
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: const Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(Icons.eco_rounded, size: 10, color: Color(0xFFFFD166)),
-                                SizedBox(width: 2),
-                                Text(
-                                  'TUPI',
-                                  style: TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 8,
-                                    fontWeight: FontWeight.w900,
-                                    letterSpacing: 0.8,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
                 ),
               ),
             ),
-          );
-        },
+            builder: (context, child) {
+              double dy = 0.0;
+              double rotation = 0.0;
+
+              if (widget.animate) {
+                final t = _animController.value;
+                switch (widget.mood) {
+                  case MascotMood.celebrating:
+                    dy = -10.0 * math.sin(t * math.pi);
+                    rotation = 0.05 * math.sin(t * math.pi * 2);
+                    break;
+                  case MascotMood.talking:
+                    dy = -3.0 * math.sin(t * math.pi);
+                    break;
+                  case MascotMood.happy:
+                    dy = -5.0 * math.sin(t * math.pi);
+                    rotation = 0.03 * math.sin(t * math.pi);
+                    break;
+                  case MascotMood.thinking:
+                    rotation = 0.04;
+                    dy = -2.0 * math.sin(t * math.pi);
+                    break;
+                  case MascotMood.idle:
+                    dy = -2.5 * math.sin(t * math.pi);
+                    break;
+                }
+              }
+
+              return Transform.translate(
+                offset: Offset(0, dy),
+                child: Transform.rotate(
+                  angle: rotation,
+                  child: child,
+                ),
+              );
+            },
+          ),
+        ),
       ),
     );
   }

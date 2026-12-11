@@ -61,7 +61,6 @@ for _mobile_origin in ('capacitor://localhost', 'ionic://localhost', 'http://loc
         CORS_ALLOWED_ORIGINS.append(_mobile_origin)
 
 CORS_ALLOWED_ORIGIN_REGEXES = [
-    r'^https:\/\/[a-zA-Z0-9-]+\.github\.io$',
     r'^https:\/\/felipeamlozano-ui\.github\.io$',
     r'^https:\/\/[a-zA-Z0-9-]+\.trycloudflare\.com$',
     r'^https:\/\/[a-zA-Z0-9-]+\.vercel\.app$',

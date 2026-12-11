@@ -16,6 +16,7 @@ import json
 import logging
 import random
 import re
+import threading
 import time
 from typing import Any
 
@@ -138,13 +139,33 @@ def _get_user_or_error(request) -> tuple[UserProfile | None, JsonResponse | None
     return get_or_provision_user(request)
 
 
+_pratica_embedder = None
+_pratica_embedder_lock = threading.Lock()
+
+
+def get_pratica_embedder():
+    """Retorna singleton lazy e thread-safe de TextEmbedding para Prática Temática."""
+    global _pratica_embedder
+    if _pratica_embedder is None:
+        with _pratica_embedder_lock:
+            if _pratica_embedder is None:
+                import os
+                from fastembed import TextEmbedding
+                cache_path = os.environ.get(
+                    "FASTEMBED_CACHE_PATH",
+                    os.path.expanduser("~/.cache/huggingface/fastembed"),
+                )
+                _pratica_embedder = TextEmbedding(
+                    model_name="sentence-transformers/all-MiniLM-L6-v2",
+                    cache_dir=cache_path,
+                )
+    return _pratica_embedder
+
+
 def _get_embedding_vector(texto: str) -> list[float] | None:
     """Gera embedding local de 384 dimensões via FastEmbed sem custo de API."""
     try:
-        import os
-        from fastembed import TextEmbedding
-        cache_path = os.environ.get("FASTEMBED_CACHE_PATH", os.path.expanduser("~/.cache/huggingface/fastembed"))
-        embedder = TextEmbedding(model_name="sentence-transformers/all-MiniLM-L6-v2", cache_dir=cache_path)
+        embedder = get_pratica_embedder()
         embeddings = list(embedder.embed([texto]))
         if embeddings:
             return embeddings[0].tolist()

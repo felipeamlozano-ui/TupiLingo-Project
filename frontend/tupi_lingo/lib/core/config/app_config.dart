@@ -49,7 +49,11 @@ class AppConfig {
         if (rawUrl != null && rawUrl.startsWith('http')) {
           final cleanUrl = rawUrl.endsWith('/') ? rawUrl.substring(0, rawUrl.length - 1) : rawUrl;
           final isHttpsWeb = kIsWeb && Uri.base.scheme == 'https';
-          if (!isHttpsWeb || cleanUrl.startsWith('https://')) {
+          final uri = Uri.tryParse(cleanUrl);
+          final isLocalDevHost = uri != null &&
+              (uri.host == '127.0.0.1' || uri.host == 'localhost' || uri.host == '10.0.2.2');
+          final allowHttp = kDebugMode && !isHttpsWeb && isLocalDevHost;
+          if (cleanUrl.startsWith('https://') || (allowHttp && cleanUrl.startsWith('http://'))) {
             final isHealthy = await checkHealth(cleanUrl);
             if (isHealthy) {
               dotenv.env['API_URL'] = cleanUrl;
