@@ -45,7 +45,7 @@ Future<void> main() async {
 
   if (kIsWeb) {
     const sbUrl = String.fromEnvironment('SUPABASE_URL', defaultValue: 'https://pcquxppvheodcrdkwqhh.supabase.co');
-    const sbKey = String.fromEnvironment('SUPABASE_ANON_KEY', defaultValue: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InBjcXV4cHB2aGVvZGNyZGt3cWhoIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzU4MjY4MTgsImV4cCI6MjA5MTQwMjgxOH0.19umF7nkdYtTGbC-xDKUhcQ37qgkqQDq77sgvQRGaOY');
+    const sbKey = String.fromEnvironment('SUPABASE_ANON_KEY', defaultValue: 'sb_publishable_CNWsdFyrid-nuCdzaiD9NQ_KUyKQTms');
     const envApiUrl = String.fromEnvironment('API_URL', defaultValue: 'https://tupilingo-backend.vercel.app');
     final isHttps = Uri.base.scheme == 'https';
     final apiUrl = envApiUrl.isNotEmpty
