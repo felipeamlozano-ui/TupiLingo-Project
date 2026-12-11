@@ -146,6 +146,7 @@ class TrainTupiModelRequest(BaseModel):
     real_repeat: int = Field(default=3, ge=1, le=10)
     val_fraction: float = Field(default=0.10, ge=0.0, le=0.5)
     min_val_samples: int = Field(default=0, ge=0)
+    max_val_samples: Optional[int] = Field(default=None, ge=1)
     include_tiers: Optional[list[str]] = None
     weight_decay: float = Field(default=0.0, ge=0.0, le=1.0)
     lr_scale: float = Field(default=1.0, gt=0.0, le=10.0)

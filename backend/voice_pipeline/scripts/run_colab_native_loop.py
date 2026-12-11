@@ -254,38 +254,81 @@ def _read_manifest_jsonl(path: Path) -> list[dict[str, Any]]:
     return out
 
 
+def _resolve_studio_v2_audio(
+    raw_path: str,
+    tier: str,
+    base_manifest_dir: Path,
+    mastered_base: Optional[Path],
+) -> Optional[Path]:
+    if not raw_path:
+        return None
+    p = Path(raw_path)
+    if p.is_file():
+        return p
+    name = p.name
+    candidates = [
+        base_manifest_dir / raw_path,
+        base_manifest_dir / "audio" / name,
+    ]
+    if mastered_base is not None:
+        candidates.extend([
+            mastered_base / tier / name,
+            mastered_base / "audio" / name,
+            mastered_base / name,
+        ])
+    for cand in candidates:
+        if cand.is_file():
+            return cand
+    return None
+
+
 def sync_studio_v2_training_pool(
     layout: dict[str, Path],
     trainer: ColabTupiVITSTrainer,
 ) -> dict[str, int]:
     """Ensure Studio v2 trainer manifest includes mastered base + all b41k+ platinum/gold."""
     existing_items = _read_manifest_jsonl(trainer.manifest_path)
-    known_ids = {str(it.get("id") or "") for it in existing_items if it.get("id")}
-    known_wavs = {str(it.get("wav_path") or "") for it in existing_items if it.get("wav_path")}
+    known_ids = {
+        str(it.get("utterance_id") or it.get("id") or "").strip()
+        for it in existing_items
+        if (it.get("utterance_id") or it.get("id"))
+    }
+    known_paths = {
+        str(it.get("audio_path") or it.get("audio_filepath") or it.get("wav_path") or "").strip()
+        for it in existing_items
+        if (it.get("audio_path") or it.get("audio_filepath") or it.get("wav_path"))
+    }
     to_add: list[dict[str, Any]] = []
+    mastered_base = layout.get("mastered_base") or layout.get("trainer_dataset")
 
     base_manifest = layout["manifests"] / "trainer_dataset_studio_v2" / "manifest.jsonl"
     if base_manifest.is_file():
-        for line in base_manifest.read_text(encoding="utf-8", errors="ignore").splitlines():
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                rec = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            tier = str(rec.get("tier") or "").lower()
+        for rec in _read_manifest_jsonl(base_manifest):
+            is_real = str(rec.get("source_type") or "").strip().lower() == "real"
+            tier = "real" if is_real else str(rec.get("quality_tier") or rec.get("tier") or "").strip().lower()
             if tier not in _STUDIO_V2_INCLUDE_TIERS:
                 continue
-            rid = str(rec.get("id") or "")
-            wav_p = str(rec.get("wav_path") or "")
-            if (rid and rid in known_ids) or (wav_p and wav_p in known_wavs):
+            rid = str(rec.get("utterance_id") or rec.get("id") or "").strip()
+            raw_audio = str(rec.get("audio_path") or rec.get("audio_filepath") or rec.get("wav_path") or "").strip()
+            resolved = _resolve_studio_v2_audio(raw_audio, tier, base_manifest.parent, mastered_base)
+            if resolved is None:
                 continue
-            if wav_p and Path(wav_p).is_file():
-                to_add.append(rec)
-                if rid:
-                    known_ids.add(rid)
-                known_wavs.add(wav_p)
+            resolved_str = str(resolved)
+            if (rid and rid in known_ids) or (resolved_str in known_paths):
+                continue
+            normalized = dict(rec)
+            if rid:
+                normalized["utterance_id"] = rid
+            normalized["audio_path"] = resolved_str
+            if is_real:
+                normalized["source_type"] = "real"
+            else:
+                normalized.setdefault("source_type", "synthetic")
+                normalized["quality_tier"] = tier
+            to_add.append(normalized)
+            if rid:
+                known_ids.add(rid)
+            known_paths.add(resolved_str)
 
     batches_dir = layout.get("batches")
     if batches_dir and batches_dir.is_dir():
@@ -293,7 +336,7 @@ def sync_studio_v2_training_pool(
             for wav_file in sorted(batches_dir.glob(f"b*k_studio_v2/aprovados/{tier_name}/*.wav")):
                 wav_str = str(wav_file)
                 rid = wav_file.stem
-                if rid in known_ids or wav_str in known_wavs:
+                if rid in known_ids or wav_str in known_paths:
                     continue
                 meta_file = wav_file.with_suffix(".json")
                 text = ""
@@ -304,15 +347,15 @@ def sync_studio_v2_training_pool(
                     except Exception:
                         text = ""
                 to_add.append({
-                    "id": rid,
+                    "utterance_id": rid,
                     "text": text,
-                    "wav_path": wav_str,
-                    "tier": tier_name,
+                    "audio_path": wav_str,
+                    "source_type": "synthetic",
                     "quality_tier": tier_name,
                     "speaker": "navarro",
                 })
                 known_ids.add(rid)
-                known_wavs.add(wav_str)
+                known_paths.add(wav_str)
 
     if to_add:
         trainer.manifest_path.parent.mkdir(parents=True, exist_ok=True)
@@ -324,7 +367,7 @@ def sync_studio_v2_training_pool(
     counts = {"real": 0, "platinum": 0, "gold": 0, "total": 0}
     for it in all_items:
         is_real = str(it.get("source_type") or "").strip().lower() == "real"
-        t = "real" if is_real else str(it.get("tier") or it.get("quality_tier") or "").strip().lower()
+        t = "real" if is_real else str(it.get("quality_tier") or it.get("tier") or "").strip().lower()
         if t in counts:
             counts[t] += 1
             counts["total"] += 1

@@ -481,14 +481,14 @@ def test_native_service_studio_v2_postprocess_locks_16khz_pcm16(tmp_path: Path) 
 
 def test_sync_studio_v2_training_pool_and_val_holdout_cap(tmp_path):
     import json
-    from types import SimpleNamespace
     from voice_pipeline.data_plane.colab_trainer import ColabTupiVITSTrainer, build_training_pool
+    from voice_pipeline.schemas import TrainTupiModelRequest
     from voice_pipeline.scripts.run_colab_native_loop import _read_manifest_jsonl, sync_studio_v2_training_pool
 
     drive_root = tmp_path / "TupiLingo Áudios (Organizado)"
     manifests = drive_root / "05_Manifests_e_Logs"
     base_manifest_dir = manifests / "trainer_dataset_studio_v2"
-    base_manifest_dir.mkdir(parents=True)
+    (base_manifest_dir / "audio").mkdir(parents=True)
     mastered_base = drive_root / "02_Base_Masterizada_Studio_v2"
     mastered_base.mkdir(parents=True)
     batches = drive_root / "01_Sessoes_Por_Lote"
@@ -499,17 +499,17 @@ def test_sync_studio_v2_training_pool_and_val_holdout_cap(tmp_path):
 
     records = []
     for i in range(64):
-        w = mastered_base / f"real_{i}.wav"
+        w = base_manifest_dir / "audio" / f"real_{i}.wav"
         w.write_bytes(b"RIFF")
-        records.append({"id": f"real_{i}", "text": f"t_{i}", "wav_path": str(w), "tier": "real", "source_type": "real"})
+        records.append({"utterance_id": f"real_{i}", "text": f"t_{i}", "audio_path": str(w), "source_type": "real"})
     for i in range(160):
-        w = mastered_base / f"plat_{i}.wav"
+        w = base_manifest_dir / "audio" / f"plat_{i}.wav"
         w.write_bytes(b"RIFF")
-        records.append({"id": f"plat_{i}", "text": f"p_{i}", "wav_path": str(w), "tier": "platinum", "quality_tier": "platinum"})
+        records.append({"utterance_id": f"plat_{i}", "text": f"p_{i}", "audio_path": str(w), "source_type": "synthetic", "quality_tier": "platinum"})
     for i in range(230):
-        w = mastered_base / f"gold_{i}.wav"
+        w = base_manifest_dir / "audio" / f"gold_{i}.wav"
         w.write_bytes(b"RIFF")
-        records.append({"id": f"gold_{i}", "text": f"g_{i}", "wav_path": str(w), "tier": "gold", "quality_tier": "gold"})
+        records.append({"utterance_id": f"gold_{i}", "text": f"g_{i}", "audio_path": str(w), "source_type": "synthetic", "quality_tier": "gold"})
     (base_manifest_dir / "manifest.jsonl").write_text(
         "\n".join(json.dumps(r) for r in records) + "\n", encoding="utf-8"
     )
@@ -523,14 +523,14 @@ def test_sync_studio_v2_training_pool_and_val_holdout_cap(tmp_path):
     new_s.write_bytes(b"RIFF")
 
     trainer = ColabTupiVITSTrainer(dataset_dir=mastered_base, checkpoints_dir=ckpts)
-    layout = {"manifests": manifests, "batches": batches, "trainer_dataset": mastered_base}
+    layout = {"manifests": manifests, "batches": batches, "trainer_dataset": mastered_base, "mastered_base": mastered_base}
     counts = sync_studio_v2_training_pool(layout, trainer)
     assert counts["real"] == 64
     assert counts["platinum"] == 161
     assert counts["gold"] == 230
     assert counts["total"] == 455
 
-    req = SimpleNamespace(
+    req = TrainTupiModelRequest(
         include_tiers=["real", "platinum", "gold"],
         val_fraction=0.25,
         min_val_samples=50,
