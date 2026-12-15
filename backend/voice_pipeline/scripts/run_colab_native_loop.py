@@ -430,17 +430,30 @@ def _collect_batch_spectral_metrics(layout: dict[str, Path], tag: str) -> dict[s
                 m = json.loads(meta_file.read_text(encoding="utf-8"))
             except Exception:
                 continue
-            sec = m.get("security_metrics") if isinstance(m.get("security_metrics"), dict) else {}
-            u = m.get("utmos") if m.get("utmos") is not None else sec.get("utmos")
-            if isinstance(u, (int, float)):
+            coh = m.get("coherence_metrics") if isinstance(m.get("coherence_metrics"), dict) else {}
+            val = m.get("validation") if isinstance(m.get("validation"), dict) else {}
+            sec = (
+                m.get("security_metrics")
+                if isinstance(m.get("security_metrics"), dict)
+                else (val.get("security_metrics") if isinstance(val.get("security_metrics"), dict) else {})
+            )
+            diag = sec.get("diagnostics") if isinstance(sec.get("diagnostics"), dict) else {}
+            spec = (
+                m.get("spectral_metrics")
+                if isinstance(m.get("spectral_metrics"), dict)
+                else (diag.get("spectral_metrics") if isinstance(diag.get("spectral_metrics"), dict) else {})
+            )
+            ds = m.get("dataset_sample") if isinstance(m.get("dataset_sample"), dict) else {}
+
+            u = next((v for v in (m.get("utmos"), coh.get("utmos"), sec.get("utmos")) if isinstance(v, (int, float))), None)
+            if u is not None:
                 utmos_vals.append(float(u))
-            sm = m.get("speaker_sim") if m.get("speaker_sim") is not None else sec.get("speaker_sim")
-            if isinstance(sm, (int, float)):
+            sm = next((v for v in (m.get("speaker_sim"), coh.get("speaker_sim"), sec.get("speaker_sim")) if isinstance(v, (int, float))), None)
+            if sm is not None:
                 sim_vals.append(float(sm))
-            pa = m.get("phoneme_accuracy_pct")
-            if isinstance(pa, (int, float)):
+            pa = next((v for v in (m.get("phoneme_accuracy_pct"), coh.get("phoneme_accuracy_pct"), ds.get("phoneme_accuracy_pct")) if isinstance(v, (int, float))), None)
+            if pa is not None:
                 acc_vals.append(float(pa))
-            spec = m.get("spectral_metrics") if isinstance(m.get("spectral_metrics"), dict) else {}
             mh = spec.get("metallic_harshness_score")
             if isinstance(mh, (int, float)):
                 harsh_vals.append(float(mh))
@@ -529,6 +542,8 @@ def run_finetune(
         "val_loss": res.val_loss,
         "samples_used": res.samples_used,
         "val_samples": res.val_samples,
+        "promoted": res.promoted,
+        "skipped_by_reason": res.skipped_by_reason,
         "tier_counts": res.tier_counts,
         "lr_scale": lr_scale,
     }
@@ -1137,6 +1152,16 @@ def update_convergence_report(
 
     val_loss = batch_metrics.get("val_loss")
     best_val = state.get("best_val_loss")
+    ckpts_dir = layout.get("checkpoints")
+    if ckpts_dir is not None:
+        ts_path = ckpts_dir / "train_state_studio_v2.json"
+        if ts_path.is_file():
+            try:
+                ts_data = json.loads(ts_path.read_text(encoding="utf-8"))
+                if isinstance(ts_data.get("best_val_loss"), (int, float)):
+                    best_val = float(ts_data["best_val_loss"])
+            except Exception:
+                pass
     stagnant = int(state.get("stagnant_batches", 0))
     lr_halved = bool(state.get("lr_halved", False))
     stagnant_after_halve = int(state.get("stagnant_after_halve", 0))
@@ -1296,6 +1321,14 @@ async def _run_loop(args: argparse.Namespace) -> int:
                 loaded_conv = json.loads(conv_report_path.read_text(encoding="utf-8"))
                 if isinstance(loaded_conv, dict) and isinstance(loaded_conv.get("state"), dict):
                     conv_state.update(loaded_conv["state"])
+            except Exception:
+                pass
+        ts_path = layout["checkpoints"] / "train_state_studio_v2.json"
+        if ts_path.is_file():
+            try:
+                ts_data = json.loads(ts_path.read_text(encoding="utf-8"))
+                if isinstance(ts_data.get("best_val_loss"), (int, float)):
+                    conv_state["best_val_loss"] = float(ts_data["best_val_loss"])
             except Exception:
                 pass
 

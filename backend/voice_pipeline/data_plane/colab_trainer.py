@@ -1016,26 +1016,14 @@ class ColabTupiVITSTrainer:
                 epochs_completed += 1
 
             if prepared_val:
-                model.eval()
-                val_losses: list[float] = []
-                master_val = bool(getattr(req, "master_val_audio", False))
-                with torch.no_grad():
-                    for text_input, target_wav, _is_real, _weight in prepared_val:
-                        inputs = tokenizer(text_input, return_tensors="pt")
-                        inputs = {k: v.to(device) for k, v in inputs.items()}
-                        outputs = model(**inputs)
-                        pred_wav = outputs.waveform.squeeze(0).float()
-                        tgt_wav = target_wav.to(device=device, dtype=torch.float32)
-                        if master_val:
-                            pred_np = _master_waveform_16k(pred_wav.detach().cpu().numpy(), sample_rate=16000)
-                            tgt_np = _master_waveform_16k(tgt_wav.detach().cpu().numpy(), sample_rate=16000)
-                            pred_wav = torch.from_numpy(pred_np).to(device=device, dtype=torch.float32)
-                            tgt_wav = torch.from_numpy(tgt_np).to(device=device, dtype=torch.float32)
-                        v_loss = _multires_stft_loss(pred_wav, tgt_wav, torch, reduction="mean")
-                        if torch.isfinite(v_loss):
-                            val_losses.append(float(v_loss.detach().cpu().item()))
-                if val_losses:
-                    val_loss = round(sum(val_losses) / len(val_losses), 6)
+                val_loss = self._evaluate_prepared_val_loss(
+                    model,
+                    tokenizer,
+                    prepared_val,
+                    device,
+                    torch,
+                    master_val=bool(getattr(req, "master_val_audio", False)),
+                )
         finally:
             model.eval()
             for param in model.parameters():
@@ -1112,19 +1100,30 @@ class ColabTupiVITSTrainer:
         else:
             detail_msg = f"TRAIN_REJECTED: val_loss regressed ({val_loss})"
 
-        # Hot-reload checkpoint into live MMS engine if available
-        if promoted and mms_engine is not None:
-            if hasattr(mms_engine, "load_checkpoint"):
-                mms_engine.load_checkpoint(ckpt_path)
-            else:
-                live_model = getattr(mms_engine, "_model", None)
-                if live_model is not None:
-                    live_model.load_state_dict(ckpt_payload["state_dict"], strict=False)
-                if hasattr(mms_engine, "_checkpoint_loaded"):
-                    mms_engine._checkpoint_loaded = True
-            self._checkpoint_loaded = True
-        else:
-            self._checkpoint_loaded = True
+        # Hot-reload checkpoint into live MMS engine if available; revert in-memory weights if rejected
+        if mms_engine is not None:
+            restore_target = ckpt_path if ckpt_path.is_file() else (
+                self.checkpoints_dir / req.best_checkpoint_name if req.best_checkpoint_name else None
+            )
+            if promoted:
+                if hasattr(mms_engine, "load_checkpoint"):
+                    mms_engine.load_checkpoint(ckpt_path)
+                else:
+                    live_model = getattr(mms_engine, "_model", None)
+                    if live_model is not None:
+                        live_model.load_state_dict(ckpt_payload["state_dict"], strict=False)
+                    if hasattr(mms_engine, "_checkpoint_loaded"):
+                        mms_engine._checkpoint_loaded = True
+            elif restore_target is not None and restore_target.is_file():
+                if hasattr(mms_engine, "load_checkpoint"):
+                    mms_engine.load_checkpoint(restore_target)
+                else:
+                    live_model = getattr(mms_engine, "_model", None)
+                    if live_model is not None:
+                        restored = torch.load(restore_target, map_location=device)
+                        if isinstance(restored, dict) and isinstance(restored.get("state_dict"), dict):
+                            live_model.load_state_dict(restored["state_dict"], strict=False)
+        self._checkpoint_loaded = True
 
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
@@ -1143,9 +1142,45 @@ class ColabTupiVITSTrainer:
             device=str(device),
             elapsed_sec=round(time.perf_counter() - t0, 4),
             detail=detail_msg,
+            promoted=promoted,
+            skipped_by_reason=dict(train_prep_stats["skipped_by_reason"]),
         )
         self._last_run = resp.model_dump()
         return resp
+
+    @staticmethod
+    def _evaluate_prepared_val_loss(
+        model: Any,
+        tokenizer: Any,
+        prepared_val: list[tuple[str, Any, bool, float]],
+        device: Any,
+        torch_mod: Any,
+        *,
+        master_val: bool = False,
+    ) -> Optional[float]:
+        """Compute deterministic mean multi-res STFT validation loss on prepared hold-out items."""
+        if not prepared_val:
+            return None
+        model.eval()
+        val_losses: list[float] = []
+        with torch_mod.no_grad():
+            for text_input, target_wav, _is_real, _weight in prepared_val:
+                inputs = tokenizer(text_input, return_tensors="pt")
+                inputs = {k: v.to(device) for k, v in inputs.items()}
+                outputs = model(**inputs)
+                pred_wav = outputs.waveform.squeeze(0).float()
+                tgt_wav = target_wav.to(device=device, dtype=torch_mod.float32)
+                if master_val:
+                    pred_np = _master_waveform_16k(pred_wav.detach().cpu().numpy(), sample_rate=16000)
+                    tgt_np = _master_waveform_16k(tgt_wav.detach().cpu().numpy(), sample_rate=16000)
+                    pred_wav = torch_mod.from_numpy(pred_np).to(device=device, dtype=torch_mod.float32)
+                    tgt_wav = torch_mod.from_numpy(tgt_np).to(device=device, dtype=torch_mod.float32)
+                v_loss = _multires_stft_loss(pred_wav, tgt_wav, torch_mod, reduction="mean")
+                if torch_mod.isfinite(v_loss):
+                    val_losses.append(float(v_loss.detach().cpu().item()))
+        if not val_losses:
+            return None
+        return round(sum(val_losses) / len(val_losses), 6)
 
     def evaluate_val_holdout(
         self,
@@ -1213,25 +1248,14 @@ class ColabTupiVITSTrainer:
                 val_split_hash[:12],
             )
             if prepared_val:
-                val_losses: list[float] = []
-                master_val = bool(getattr(req, "master_val_audio", False))
-                with torch.no_grad():
-                    for text_input, target_wav, _is_real, _weight in prepared_val:
-                        inputs = tokenizer(text_input, return_tensors="pt")
-                        inputs = {k: v.to(device) for k, v in inputs.items()}
-                        outputs = model(**inputs)
-                        pred_wav = outputs.waveform.squeeze(0).float()
-                        tgt_wav = target_wav.to(device=device, dtype=torch.float32)
-                        if master_val:
-                            pred_np = _master_waveform_16k(pred_wav.detach().cpu().numpy(), sample_rate=16000)
-                            tgt_np = _master_waveform_16k(tgt_wav.detach().cpu().numpy(), sample_rate=16000)
-                            pred_wav = torch.from_numpy(pred_np).to(device=device, dtype=torch.float32)
-                            tgt_wav = torch.from_numpy(tgt_np).to(device=device, dtype=torch.float32)
-                        v_loss = _multires_stft_loss(pred_wav, tgt_wav, torch, reduction="mean")
-                        if torch.isfinite(v_loss):
-                            val_losses.append(float(v_loss.detach().cpu().item()))
-                if val_losses:
-                    val_loss = round(sum(val_losses) / len(val_losses), 6)
+                val_loss = self._evaluate_prepared_val_loss(
+                    model,
+                    tokenizer,
+                    prepared_val,
+                    device,
+                    torch,
+                    master_val=bool(getattr(req, "master_val_audio", False)),
+                )
 
         recalibrated_at = datetime.now(timezone.utc).isoformat()
         state_path = self.checkpoints_dir / state_filename

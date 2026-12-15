@@ -173,6 +173,8 @@ class TrainTupiModelResponse(BaseModel):
     device: str
     elapsed_sec: float
     detail: str = ""
+    promoted: Optional[bool] = None
+    skipped_by_reason: dict[str, int] = Field(default_factory=dict)
 
 
 class SampleAnnotation(BaseModel):

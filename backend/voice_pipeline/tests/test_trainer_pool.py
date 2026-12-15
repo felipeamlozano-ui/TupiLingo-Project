@@ -350,3 +350,75 @@ def test_sync_studio_v2_training_pool_repairs_downgraded_rows(tmp_path: Path) ->
         trainer,
     )
     assert counts == {"real": 1, "platinum": 1, "gold": 1, "total": 3}
+
+
+def test_collect_batch_spectral_metrics_nested_schema(tmp_path: Path) -> None:
+    from voice_pipeline.scripts.run_colab_native_loop import _collect_batch_spectral_metrics
+
+    batches_dir = tmp_path / "batches"
+    plat_dir = batches_dir / "b46k_studio_v2" / "aprovados" / "platinum"
+    gold_dir = batches_dir / "b46k_studio_v2" / "aprovados" / "gold"
+    plat_dir.mkdir(parents=True, exist_ok=True)
+    gold_dir.mkdir(parents=True, exist_ok=True)
+
+    (plat_dir / "s1.json").write_text(json.dumps({
+        "coherence_metrics": {"utmos": 3.95, "speaker_sim": 0.54, "phoneme_accuracy_pct": 98.0},
+        "validation": {
+            "security_metrics": {
+                "diagnostics": {
+                    "spectral_metrics": {"metallic_harshness_score": 0.19, "abrupt_end_cut": False}
+                }
+            }
+        },
+    }), encoding="utf-8")
+    (gold_dir / "s2.json").write_text(json.dumps({
+        "validation": {
+            "security_metrics": {
+                "utmos": 3.55,
+                "speaker_sim": 0.46,
+                "diagnostics": {
+                    "spectral_metrics": {"metallic_harshness_score": 0.25, "abrupt_end_cut": True}
+                },
+            }
+        },
+        "dataset_sample": {"phoneme_accuracy_pct": 94.0},
+    }), encoding="utf-8")
+
+    metrics = _collect_batch_spectral_metrics({"batches": batches_dir}, "b46k")
+    assert metrics["mean_utmos"] == pytest.approx(3.75)
+    assert metrics["speaker_sim"] == pytest.approx(0.5)
+    assert metrics["phoneme_accuracy"] == pytest.approx(96.0)
+    assert metrics["metallic_harshness"] == pytest.approx(0.22)
+    assert metrics["abrupt_end_cuts"] == 1
+
+
+def test_convergence_report_syncs_best_val_with_train_state(tmp_path: Path) -> None:
+    from voice_pipeline.scripts.run_colab_native_loop import update_convergence_report
+
+    manifests_dir = tmp_path / "manifests"
+    ckpts_dir = tmp_path / "checkpoints"
+    manifests_dir.mkdir(parents=True, exist_ok=True)
+    ckpts_dir.mkdir(parents=True, exist_ok=True)
+
+    (ckpts_dir / "train_state_studio_v2.json").write_text(
+        json.dumps({"best_val_loss": 3.439637, "val_samples": 68}),
+        encoding="utf-8",
+    )
+
+    legacy_state = {
+        "best_val_loss": 2.409554,
+        "stagnant_batches": 5,
+        "lr_halved": True,
+        "stagnant_after_halve": 2,
+        "lr_scale": 0.5,
+        "status": "RUNNING",
+    }
+    report, new_state = update_convergence_report(
+        {"manifests": manifests_dir, "checkpoints": ckpts_dir},
+        {"batch_tag": "b48k", "val_loss": 3.35, "train_loss": 2.1, "platinum_gold_pct": 3.0},
+        legacy_state,
+    )
+    assert new_state["best_val_loss"] == pytest.approx(3.35)
+    assert new_state["stagnant_batches"] == 0
+    assert new_state["stagnant_after_halve"] == 0
+    assert report["state"]["best_val_loss"] == pytest.approx(3.35)
