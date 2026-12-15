@@ -288,18 +288,10 @@ def sync_studio_v2_training_pool(
 ) -> dict[str, int]:
     """Ensure Studio v2 trainer manifest includes mastered base + all b41k+ platinum/gold."""
     existing_items = _read_manifest_jsonl(trainer.manifest_path)
-    known_ids = {
-        str(it.get("utterance_id") or it.get("id") or "").strip()
-        for it in existing_items
-        if (it.get("utterance_id") or it.get("id"))
-    }
-    known_paths = {
-        str(it.get("audio_path") or it.get("audio_filepath") or it.get("wav_path") or "").strip()
-        for it in existing_items
-        if (it.get("audio_path") or it.get("audio_filepath") or it.get("wav_path"))
-    }
-    to_add: list[dict[str, Any]] = []
     mastered_base = layout.get("mastered_base") or layout.get("trainer_dataset")
+    authoritative: list[dict[str, Any]] = []
+    auth_by_id: dict[str, dict[str, Any]] = {}
+    auth_by_path: dict[str, dict[str, Any]] = {}
 
     base_manifest = layout["manifests"] / "trainer_dataset_studio_v2" / "manifest.jsonl"
     if base_manifest.is_file():
@@ -314,21 +306,20 @@ def sync_studio_v2_training_pool(
             if resolved is None:
                 continue
             resolved_str = str(resolved)
-            if (rid and rid in known_ids) or (resolved_str in known_paths):
-                continue
             normalized = dict(rec)
             if rid:
                 normalized["utterance_id"] = rid
             normalized["audio_path"] = resolved_str
+            normalized["excluded_from_training"] = False
             if is_real:
                 normalized["source_type"] = "real"
             else:
                 normalized.setdefault("source_type", "synthetic")
                 normalized["quality_tier"] = tier
-            to_add.append(normalized)
+            authoritative.append(normalized)
             if rid:
-                known_ids.add(rid)
-            known_paths.add(resolved_str)
+                auth_by_id.setdefault(rid, normalized)
+            auth_by_path.setdefault(resolved_str, normalized)
 
     batches_dir = layout.get("batches")
     if batches_dir and batches_dir.is_dir():
@@ -336,7 +327,7 @@ def sync_studio_v2_training_pool(
             for wav_file in sorted(batches_dir.glob(f"b*k_studio_v2/aprovados/{tier_name}/*.wav")):
                 wav_str = str(wav_file)
                 rid = wav_file.stem
-                if rid in known_ids or wav_str in known_paths:
+                if (rid and rid in auth_by_id) or (wav_str in auth_by_path):
                     continue
                 meta_file = wav_file.with_suffix(".json")
                 text = ""
@@ -346,18 +337,67 @@ def sync_studio_v2_training_pool(
                         text = str(meta.get("text") or meta.get("raw_text") or "")
                     except Exception:
                         text = ""
-                to_add.append({
+                rec = {
                     "utterance_id": rid,
                     "text": text,
                     "audio_path": wav_str,
                     "source_type": "synthetic",
                     "quality_tier": tier_name,
+                    "excluded_from_training": False,
                     "speaker": "navarro",
-                })
-                known_ids.add(rid)
-                known_paths.add(wav_str)
+                }
+                authoritative.append(rec)
+                if rid:
+                    auth_by_id[rid] = rec
+                auth_by_path[wav_str] = rec
 
-    if to_add:
+    known_ids: set[str] = set()
+    known_paths: set[str] = set()
+    repaired = False
+    updated_existing: list[dict[str, Any]] = []
+    for item in existing_items:
+        row = dict(item)
+        rid = str(row.get("utterance_id") or row.get("id") or "").strip()
+        rpath = str(row.get("audio_path") or row.get("audio_filepath") or row.get("wav_path") or "").strip()
+        auth = (auth_by_id.get(rid) if rid else None) or (auth_by_path.get(rpath) if rpath else None)
+        if auth is not None:
+            auth_is_real = str(auth.get("source_type") or "").strip().lower() == "real"
+            expected_tier = auth.get("quality_tier")
+            if (
+                bool(row.get("excluded_from_training", False))
+                or (auth_is_real and str(row.get("source_type") or "").strip().lower() != "real")
+                or (not auth_is_real and str(row.get("quality_tier") or "").strip().lower() != str(expected_tier or "").strip().lower())
+            ):
+                if auth_is_real:
+                    row["source_type"] = "real"
+                else:
+                    row["quality_tier"] = expected_tier
+                row["excluded_from_training"] = False
+                repaired = True
+        updated_existing.append(row)
+        if rid:
+            known_ids.add(rid)
+        if rpath:
+            known_paths.add(rpath)
+
+    to_add: list[dict[str, Any]] = []
+    for auth in authoritative:
+        rid = str(auth.get("utterance_id") or "").strip()
+        rpath = str(auth.get("audio_path") or "").strip()
+        if (rid and rid in known_ids) or (rpath and rpath in known_paths):
+            continue
+        to_add.append(auth)
+        if rid:
+            known_ids.add(rid)
+        if rpath:
+            known_paths.add(rpath)
+
+    if repaired:
+        trainer.manifest_path.parent.mkdir(parents=True, exist_ok=True)
+        all_rows = updated_existing + to_add
+        lines = [json.dumps(rec, ensure_ascii=False) for rec in all_rows]
+        trainer.manifest_path.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
+    elif to_add:
         trainer.manifest_path.parent.mkdir(parents=True, exist_ok=True)
         with trainer.manifest_path.open("a", encoding="utf-8") as fh:
             for rec in to_add:
@@ -366,6 +406,8 @@ def sync_studio_v2_training_pool(
     all_items = _read_manifest_jsonl(trainer.manifest_path)
     counts = {"real": 0, "platinum": 0, "gold": 0, "total": 0}
     for it in all_items:
+        if bool(it.get("excluded_from_training", False)):
+            continue
         is_real = str(it.get("source_type") or "").strip().lower() == "real"
         t = "real" if is_real else str(it.get("quality_tier") or it.get("tier") or "").strip().lower()
         if t in counts:
@@ -440,7 +482,7 @@ def run_finetune(
     print(f"[TRAIN_START] {tag} {now_iso}", flush=True)
     _append_native_log(layout, f"TRAIN_START {tag} {now_iso}")
 
-    if local_ckpt.is_file():
+    if not studio_v2 and local_ckpt.is_file():
         anns = collect_annotations(local_ckpt)
         if anns:
             trainer.annotate_samples(anns)

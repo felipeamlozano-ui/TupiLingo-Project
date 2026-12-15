@@ -601,10 +601,13 @@ class ColabTupiVITSTrainer:
                 continue
             if not isinstance(row, dict):
                 continue
+            if str(row.get("source_type") or "").strip().lower() == "real":
+                out_rows.append(row)
+                continue
             uid = str(row.get("utterance_id") or row.get("sample_id") or "").strip()
             ann = by_id.get(uid)
-            if ann is None and uid:
-                ann = by_base_id.get(re.sub(r"_b\d+k$", "", uid))
+            if ann is None and uid and not row.get("quality_tier") and not re.search(r"_b\d+k$", uid):
+                ann = by_base_id.get(uid)
             if ann is not None:
                 row["quality_tier"] = ann["quality_tier"]
                 if ann.get("phoneme_accuracy_pct") is not None:

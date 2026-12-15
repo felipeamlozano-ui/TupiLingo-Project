@@ -276,3 +276,77 @@ def test_evaluate_val_holdout_and_reload_train_state_studio_v2(tmp_path: Path) -
     assert reloaded["val_samples"] == res["val_samples"]
     assert reloaded["val_split_hash"] == res["val_split_hash"]
     assert reloaded["recalibrated_at"] == res["recalibrated_at"]
+
+
+def test_annotate_samples_no_cross_batch_or_real_downgrade(tmp_path: Path) -> None:
+    ds_dir = tmp_path / "dataset"
+    ckpt_dir = tmp_path / "checkpoints"
+    ds_dir.mkdir(parents=True, exist_ok=True)
+    ckpt_dir.mkdir(parents=True, exist_ok=True)
+
+    rows = [
+        {"utterance_id": "utt_01", "source_type": "real", "text_tupi": "aba"},
+        {"utterance_id": "utt_02", "source_type": "synthetic", "quality_tier": "platinum", "text_tupi": "oka"},
+        {"utterance_id": "utt_02_b41k", "source_type": "synthetic", "quality_tier": "gold", "text_tupi": "ka'a"},
+    ]
+    manifest = ds_dir / "manifest.jsonl"
+    manifest.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+
+    trainer = ColabTupiVITSTrainer(dataset_dir=ds_dir, checkpoints_dir=ckpt_dir)
+    trainer.annotate_samples([
+        {"utterance_id": "utt_01", "quality_tier": "silver", "excluded_from_training": True},
+        {"utterance_id": "utt_02_b44k", "quality_tier": "silver", "excluded_from_training": True},
+    ])
+
+    after = [json.loads(line) for line in manifest.read_text(encoding="utf-8").splitlines() if line.strip()]
+    by_id = {r["utterance_id"]: r for r in after}
+    assert by_id["utt_01"]["source_type"] == "real"
+    assert by_id["utt_01"].get("excluded_from_training", False) is False
+    assert by_id["utt_02"]["quality_tier"] == "platinum"
+    assert by_id["utt_02"].get("excluded_from_training", False) is False
+    assert by_id["utt_02_b41k"]["quality_tier"] == "gold"
+
+
+def test_sync_studio_v2_training_pool_repairs_downgraded_rows(tmp_path: Path) -> None:
+    from voice_pipeline.scripts.run_colab_native_loop import sync_studio_v2_training_pool
+
+    drive_root = tmp_path / "drive"
+    manifests_dir = drive_root / "05_Manifests_e_Logs"
+    base_dir = manifests_dir / "trainer_dataset_studio_v2"
+    mastered_dir = drive_root / "02_Base_Masterizada_Studio_v2"
+    batches_dir = drive_root / "01_Sessoes_Por_Lote"
+    plat_dir = batches_dir / "b41k_studio_v2" / "aprovados" / "platinum"
+    ds_dir = tmp_path / "trainer_ds"
+    ckpt_dir = tmp_path / "checkpoints"
+
+    for d in (base_dir, mastered_dir, plat_dir, ds_dir, ckpt_dir):
+        d.mkdir(parents=True, exist_ok=True)
+
+    real_wav = mastered_dir / "real_01.wav"
+    gold_wav = mastered_dir / "gold_01.wav"
+    b41_wav = plat_dir / "utt_b41k_01.wav"
+    for w in (real_wav, gold_wav, b41_wav):
+        w.write_bytes(b"RIFF")
+
+    (base_dir / "manifest.jsonl").write_text(
+        "\n".join([
+            json.dumps({"utterance_id": "real_01", "source_type": "real", "audio_path": str(real_wav), "text": "aba"}),
+            json.dumps({"utterance_id": "gold_01", "source_type": "synthetic", "quality_tier": "gold", "audio_path": str(gold_wav), "text": "oka"}),
+        ]) + "\n",
+        encoding="utf-8",
+    )
+
+    trainer = ColabTupiVITSTrainer(dataset_dir=ds_dir, checkpoints_dir=ckpt_dir)
+    trainer.manifest_path.write_text(
+        "\n".join([
+            json.dumps({"utterance_id": "gold_01", "source_type": "synthetic", "quality_tier": "silver", "excluded_from_training": True, "audio_path": str(gold_wav)}),
+            json.dumps({"utterance_id": "utt_b41k_01", "source_type": "synthetic", "quality_tier": "silver", "excluded_from_training": True, "audio_path": str(b41_wav)}),
+        ]) + "\n",
+        encoding="utf-8",
+    )
+
+    counts = sync_studio_v2_training_pool(
+        {"manifests": manifests_dir, "mastered_base": mastered_dir, "batches": batches_dir},
+        trainer,
+    )
+    assert counts == {"real": 1, "platinum": 1, "gold": 1, "total": 3}
