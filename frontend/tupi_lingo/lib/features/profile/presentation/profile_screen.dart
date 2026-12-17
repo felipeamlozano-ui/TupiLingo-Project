@@ -31,7 +31,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   String? _errorMessage;
 
   // Armazena nível em memória para detectar promoção durante a sessão
-  static int? _previousLevelInMemory;
+  static final Map<String, int> _previousLevelByUser = {};
 
   Map<String, dynamic>? _profileData;
   List<Map<String, dynamic>> _historicoLicoes = [];
@@ -131,16 +131,18 @@ class _ProfileScreenState extends State<ProfileScreen> {
               .toList();
 
           final currentLevel = (profile['nivel_atual'] as num?)?.toInt() ?? 1;
+          final userId = Supabase.instance.client.auth.currentUser?.id ?? 'guest';
+          final previousLevel = _previousLevelByUser[userId];
 
           // Celebração motivacional de subida de nível
-          if (_previousLevelInMemory != null && currentLevel > _previousLevelInMemory!) {
+          if (previousLevel != null && currentLevel > previousLevel) {
             WidgetsBinding.instance.addPostFrameCallback((_) {
               if (mounted) {
                 _showLevelUpCelebration(currentLevel);
               }
             });
           }
-          _previousLevelInMemory = currentLevel;
+          _previousLevelByUser[userId] = currentLevel;
 
           if (mounted) {
             setState(() {
@@ -325,6 +327,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
               // 10. Botão de Logout
               OutlinedButton.icon(
                 onPressed: () async {
+                  _previousLevelByUser.clear();
                   await Supabase.instance.client.auth.signOut();
                   if (context.mounted) {
                     Navigator.pushReplacementNamed(context, '/welcome');

@@ -385,26 +385,6 @@ def get_profile(request):
     check_and_grant_xp_achievements(user)
     achievements_desbloqueadas, achievements_bloqueadas = get_all_achievements_with_status(user)
 
-    # 3. Cálculo de Ofensiva (dias consecutivos)
-    datas_conclusao = list(
-        UserLesson.objects.filter(usuario=user, status='concluida', concluida_em__isnull=False)
-        .dates('concluida_em', 'day', order='DESC')
-    )
-    dias_ofensiva = 0
-    if datas_conclusao:
-        hoje = date.today()
-        ontem = hoje - timedelta(days=1)
-        primeira_data = datas_conclusao[0]
-        if primeira_data == hoje or primeira_data == ontem:
-            dias_ofensiva = 1
-            data_esperada = primeira_data - timedelta(days=1)
-            for d in datas_conclusao[1:]:
-                if d == data_esperada:
-                    dias_ofensiva += 1
-                    data_esperada -= timedelta(days=1)
-                else:
-                    break
-
     # 4. Histórico recente de lições
     licoes_qs = (
         UserLesson.objects.filter(usuario=user, status='concluida')

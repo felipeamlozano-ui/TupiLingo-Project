@@ -49,8 +49,8 @@ class HomeBottomBar extends StatelessWidget {
         elevation: 0,
         selectedItemColor: accentGold,
         unselectedItemColor: AppTheme.textSecondary(context),
-        selectedLabelStyle: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11),
-        unselectedLabelStyle: const TextStyle(fontSize: 10),
+        selectedLabelStyle: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+        unselectedLabelStyle: const TextStyle(fontSize: 12),
         type: BottomNavigationBarType.fixed,
         items: [
           BottomNavigationBarItem(

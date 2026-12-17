@@ -193,11 +193,13 @@ class _LoginScreenState extends State<LoginScreen> {
     String email = _emailController.text.trim();
     
     if (email.isEmpty || !email.contains('@')) {
-      final result = await showDialog<String>(
-        context: context,
-        builder: (context) {
-          final TextEditingController dialogEmailController = TextEditingController();
-          return AlertDialog(
+      final TextEditingController dialogEmailController = TextEditingController();
+      final String? result;
+      try {
+        result = await showDialog<String>(
+          context: context,
+          builder: (context) {
+            return AlertDialog(
             backgroundColor: AppTheme.surface(context),
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
             title: Text('Recuperar Senha', style: TextStyle(color: AppTheme.primary(context), fontWeight: FontWeight.bold)),
@@ -238,6 +240,9 @@ class _LoginScreenState extends State<LoginScreen> {
           );
         },
       );
+      } finally {
+        dialogEmailController.dispose();
+      }
       
       if (result == null || result.isEmpty) return;
       email = result;

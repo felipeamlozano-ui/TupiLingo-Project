@@ -40,8 +40,8 @@ if _allowed_hosts_raw == '*':
 else:
     ALLOWED_HOSTS = [s.strip() for s in _allowed_hosts_raw.split(',') if s.strip()]
 
-# Garante que 127.0.0.1, localhost e .vercel.app estejam presentes sem abrir wildcards amplos de outros PaaS
-for _h in ('127.0.0.1', 'localhost', '.vercel.app'):
+# Garante que 127.0.0.1, localhost e tupilingo-backend.vercel.app estejam presentes sem wildcards amplos
+for _h in ('127.0.0.1', 'localhost', 'tupilingo-backend.vercel.app'):
     if _h not in ALLOWED_HOSTS:
         ALLOWED_HOSTS.append(_h)
 
@@ -69,8 +69,8 @@ CSRF_TRUSTED_ORIGINS = config(
 )
 if 'https://felipeamlozano-ui.github.io' not in CSRF_TRUSTED_ORIGINS:
     CSRF_TRUSTED_ORIGINS.append('https://felipeamlozano-ui.github.io')
-if 'https://*.vercel.app' not in CSRF_TRUSTED_ORIGINS:
-    CSRF_TRUSTED_ORIGINS.append('https://*.vercel.app')
+if 'https://tupilingo-backend.vercel.app' not in CSRF_TRUSTED_ORIGINS:
+    CSRF_TRUSTED_ORIGINS.append('https://tupilingo-backend.vercel.app')
 for _vercel_env_host in (os.environ.get('VERCEL_URL', ''), os.environ.get('VERCEL_PROJECT_PRODUCTION_URL', '')):
     _clean_vh = _vercel_env_host.replace('https://', '').replace('http://', '').strip('/')
     if _clean_vh:
@@ -82,11 +82,19 @@ if CLOUDFLARE_TUNNEL_DOMAIN:
     if cf_origin not in CSRF_TRUSTED_ORIGINS:
         CSRF_TRUSTED_ORIGINS.append(cf_origin)
 
-# CORS estrito para produção (sem wildcards de localhost, trycloudflare genérico ou github.io genérico)
+# CORS estrito para produção (sem wildcards de localhost, vercel.app genérico ou github.io genérico)
+CORS_ALLOWED_ORIGINS = [
+    o for o in globals().get('CORS_ALLOWED_ORIGINS', [])
+    if not o.startswith('http://localhost') and not o.startswith('https://localhost')
+]
 CORS_ALLOWED_ORIGIN_REGEXES = [
     r'^https:\/\/felipeamlozano-ui\.github\.io$',
-    r'^https:\/\/[a-zA-Z0-9-]+\.vercel\.app$',
+    r'^https:\/\/tupilingo-backend\.vercel\.app$',
 ]
+for _vercel_env_host in (os.environ.get('VERCEL_URL', ''), os.environ.get('VERCEL_PROJECT_PRODUCTION_URL', '')):
+    _clean_vh = _vercel_env_host.replace('https://', '').replace('http://', '').strip('/')
+    if _clean_vh:
+        CORS_ALLOWED_ORIGIN_REGEXES.append(rf'^https:\/\/{re.escape(_clean_vh)}$')
 if CLOUDFLARE_TUNNEL_DOMAIN:
     cf_clean = CLOUDFLARE_TUNNEL_DOMAIN.replace('https://', '').replace('http://', '').strip('/')
     if cf_clean:

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:tupi_lingo/core/accessibility/accessibility_helpers.dart';
 import 'package:tupi_lingo/core/theme/app_theme.dart';
 import 'package:tupi_lingo/core/utils/stable_shuffle.dart';
 
@@ -75,6 +76,13 @@ class _MatchingColumnsViewState extends State<MatchingColumnsView> {
       _selectedRightIndex = null;
       widget.onAssociationsChanged(_associations);
     });
+    final leftText = widget.leftItems[leftOriginalIdx].toString();
+    final rightText = widget.rightItems[rightOriginalIdx].toString();
+    final badge = String.fromCharCode(65 + (leftOriginalIdx % 26));
+    AccessibilityHelpers.announce(
+      context,
+      'Par $badge conectado: $leftText com $rightText',
+    );
   }
 
   void _removeMatchForLeft(int leftIdx) {
@@ -96,9 +104,9 @@ class _MatchingColumnsViewState extends State<MatchingColumnsView> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const Text(
+        Text(
           "Toque em uma palavra à esquerda e depois na sua tradução correspondente à direita:",
-          style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: _subtitle),
+          style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: AppTheme.textSecondary(context)),
         ),
         const SizedBox(height: 16),
         Row(

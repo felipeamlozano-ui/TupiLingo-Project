@@ -1,5 +1,8 @@
 import hashlib
 import hmac
+import math
+from django.conf import settings
+from django_ratelimit.decorators import ratelimit
 import logging
 import time
 from django.utils import timezone
@@ -66,30 +69,57 @@ class CrashClusterViewSet(viewsets.ModelViewSet):
     permission_classes = [IsAdminOrDevSession]
 
 
+def _get_client_ip(request) -> str:
+    """Extrai IP do cliente via Cloudflare ou REMOTE_ADDR sem confiar cegamente em X-Forwarded-For."""
+    cf_ip = (request.META.get('HTTP_CF_CONNECTING_IP') or '').strip()
+    if cf_ip:
+        return cf_ip
+    return (request.META.get('REMOTE_ADDR') or '127.0.0.1').strip()
+
+
 @api_view(['POST'])
 @permission_classes([AllowAny])
+@ratelimit(key='ip', rate='30/m', block=True)
 def record_client_telemetry(request):
     """
     Ingere telemetria do cliente Flutter com garantia estrita ZERO-PII.
     Descarta qualquer chave sensível antes de processar.
     """
     data = request.data
+    if not isinstance(data, dict):
+        return Response({'success': False, 'error': 'Payload inválido.'}, status=status.HTTP_400_BAD_REQUEST)
+
     # PII Filter passivo: descarta nomes, emails, uids, ips, tokens
     forbidden_keys = {'user_id', 'email', 'name', 'token', 'jwt', 'ip', 'coordinates', 'location'}
     sanitized = {k: v for k, v in data.items() if k.lower() not in forbidden_keys}
 
     device_class = sanitized.get('device_class', 'mid')
-    avg_fps = float(sanitized.get('avg_fps', 60.0))
-    frame_drops_pct = float(sanitized.get('frame_drops_pct', 0.0))
-    memory_mb = float(sanitized.get('memory_mb', 180.0))
     gpu_tier = sanitized.get('gpu_tier', 'impeller-vulkan')
+    if not isinstance(device_class, str) or not device_class.strip() or len(device_class) > 64:
+        return Response({'success': False, 'error': 'device_class inválido.'}, status=status.HTTP_400_BAD_REQUEST)
+    if not isinstance(gpu_tier, str) or not gpu_tier.strip() or len(gpu_tier) > 64:
+        return Response({'success': False, 'error': 'gpu_tier inválido.'}, status=status.HTTP_400_BAD_REQUEST)
+
+    try:
+        avg_fps = float(sanitized.get('avg_fps', 60.0))
+        frame_drops_pct = float(sanitized.get('frame_drops_pct', 0.0))
+        memory_mb = float(sanitized.get('memory_mb', 180.0))
+    except (TypeError, ValueError):
+        return Response({'success': False, 'error': 'Métricas numéricas inválidas.'}, status=status.HTTP_400_BAD_REQUEST)
+
+    if not (math.isfinite(avg_fps) and 0.0 <= avg_fps <= 240.0):
+        return Response({'success': False, 'error': 'avg_fps fora dos limites.'}, status=status.HTTP_400_BAD_REQUEST)
+    if not (math.isfinite(frame_drops_pct) and 0.0 <= frame_drops_pct <= 100.0):
+        return Response({'success': False, 'error': 'frame_drops_pct fora dos limites.'}, status=status.HTTP_400_BAD_REQUEST)
+    if not (math.isfinite(memory_mb) and 0.0 <= memory_mb <= 65536.0):
+        return Response({'success': False, 'error': 'memory_mb fora dos limites.'}, status=status.HTTP_400_BAD_REQUEST)
 
     PerformanceSnapshot.objects.create(
-        device_class=device_class,
+        device_class=device_class.strip(),
         avg_fps=avg_fps,
         frame_drops_pct=frame_drops_pct,
         memory_mb=memory_mb,
-        gpu_tier=gpu_tier,
+        gpu_tier=gpu_tier.strip(),
         sample_count=1,
     )
 
@@ -158,9 +188,10 @@ def get_system_overview(request):
 
     # Rotação criptográfica de selo efêmero a cada 30 minutos (1800s)
     epoch_30m = int(time.time() // 1800)
+    hmac_key = f"{settings.SECRET_KEY}:tupi_epoch_{epoch_30m}".encode('utf-8')
     for log in recent_logs:
         raw_hash = log.get('signature_hash', '')
-        seal = hmac.new(f"tupi_epoch_{epoch_30m}".encode('utf-8'), raw_hash.encode('utf-8'), hashlib.sha256).hexdigest()
+        seal = hmac.new(hmac_key, raw_hash.encode('utf-8'), hashlib.sha256).hexdigest()
         log['ephemeral_seal'] = f"0x{seal[:8]}...{seal[-8:]}"
         log['seal_expires_in_minutes'] = 30 - (int(time.time() // 60) % 30)
         # Oculta hash bruto para proteção estrita de auditoria
@@ -198,7 +229,7 @@ def request_dev_otp(request):
     from .security import otp_service
     email = request.data.get('email', '')
     passcode = request.data.get('passcode', '')
-    client_ip = request.META.get('HTTP_X_FORWARDED_FOR', request.META.get('REMOTE_ADDR', '127.0.0.1')).split(',')[0].strip()
+    client_ip = _get_client_ip(request)
     success, message, status_code, _ = otp_service.request_otp(email, client_ip, passcode=passcode)
     return Response({
         'success': success,
@@ -208,6 +239,7 @@ def request_dev_otp(request):
 
 @api_view(['POST'])
 @permission_classes([AllowAny])
+@ratelimit(key='ip', rate='30/m', block=True)
 def check_dev_session_status(request):
     """Verifica se o token de sessão do Enclave ainda é válido e retorna o tempo restante."""
     from .security import otp_service
@@ -221,6 +253,7 @@ def check_dev_session_status(request):
 
 @api_view(['POST'])
 @permission_classes([AllowAny])
+@ratelimit(key='ip', rate='30/m', block=True)
 def revoke_dev_session_view(request):
     """Revoga atômica a sessão do Enclave no Redis."""
     from .security import otp_service
@@ -239,7 +272,7 @@ def verify_dev_otp(request):
     from .security import otp_service
     email = request.data.get('email', '')
     code = request.data.get('code', '')
-    client_ip = request.META.get('HTTP_X_FORWARDED_FOR', request.META.get('REMOTE_ADDR', '127.0.0.1')).split(',')[0].strip()
+    client_ip = _get_client_ip(request)
     success, message, status_code, session_token = otp_service.verify_otp(email, code, client_ip)
     return Response({
         'success': success,
@@ -250,6 +283,7 @@ def verify_dev_otp(request):
 
 @api_view(['POST'])
 @permission_classes([AllowAny])
+@ratelimit(key='ip', rate='30/m', block=True)
 def ping_presence(request):
     """Batimento cardíaco anônimo com país e zero-PII."""
     from .security import otp_service

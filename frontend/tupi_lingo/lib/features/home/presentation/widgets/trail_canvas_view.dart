@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../data/models/trail_map_models.dart';
+import '../../../settings/data/settings_service.dart';
 
 // Visualizador do caminho sinuoso da trilha de lições com nós 3D e baú ancestral
 class TrailCanvasView extends StatelessWidget {
@@ -67,7 +68,7 @@ class TrailCanvasView extends StatelessWidget {
                     if (isTarget && pulseController != null)
                       RepaintBoundary(
                         child: TickerMode(
-                          enabled: true,
+                          enabled: !SettingsService.instance.effectiveReducedMotion(context),
                           child: AnimatedBuilder(
                             animation: pulseController!,
                             child: Container(
@@ -103,7 +104,7 @@ class TrailCanvasView extends StatelessWidget {
                         top: -36,
                         child: RepaintBoundary(
                           child: TickerMode(
-                            enabled: true,
+                            enabled: !SettingsService.instance.effectiveReducedMotion(context),
                             child: AnimatedBuilder(
                               animation: floatController!,
                               child: Container(
@@ -136,7 +137,7 @@ class TrailCanvasView extends StatelessWidget {
                                     style: const TextStyle(
                                       color: Colors.white,
                                       fontWeight: FontWeight.w900,
-                                      fontSize: 10.5,
+                                      fontSize: 12,
                                       letterSpacing: 0.8,
                                     ),
                                   ),
@@ -244,8 +245,8 @@ class TrailCanvasView extends StatelessWidget {
         ),
       ];
     } else if (isPlayable) {
-      solidColor = const Color(0xFFD08A45);
-      bottomColor = const Color(0xFFA56627);
+      solidColor = isDark ? const Color(0xFFD08A45) : const Color(0xFF9A5B1A);
+      bottomColor = isDark ? const Color(0xFFA56627) : const Color(0xFF6B3B00);
       iconWidget = Icon(
         isInProgress ? Icons.play_arrow_rounded : Icons.star_rounded,
         color: Colors.white,
@@ -271,10 +272,17 @@ class TrailCanvasView extends StatelessWidget {
       ];
     }
 
-    return GestureDetector(
-      key: targetKey,
-      onTap: () => onLessonTap(licao),
-      child: Column(
+    return Semantics(
+      button: true,
+      enabled: isPlayable || isCompleted,
+      label: '${licao.titulo}. ${isCompleted ? "Concluída" : (isPlayable ? "Disponível" : "Bloqueada")}',
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          key: targetKey,
+          onTap: () => onLessonTap(licao),
+          borderRadius: BorderRadius.circular(24),
+          child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           Stack(
@@ -391,7 +399,7 @@ class TrailCanvasView extends StatelessWidget {
                         : isTarget
                             ? const Color(0xFFFFB300)
                             : AppTheme.textPrimary(context),
-                    fontSize: 11,
+                    fontSize: 12,
                     fontWeight: isTarget ? FontWeight.w900 : FontWeight.bold,
                   ),
                   maxLines: 1,
@@ -401,6 +409,8 @@ class TrailCanvasView extends StatelessWidget {
             ),
           ),
         ],
+      ),
+      ),
       ),
     );
   }
@@ -428,19 +438,19 @@ class TrailCanvasView extends StatelessWidget {
           spreadRadius: 1,
         ),
       ];
-      icon = const Text('✨', style: TextStyle(fontSize: 26));
+      icon = const ExcludeSemantics(child: Text('✨', style: TextStyle(fontSize: 26)));
       badgeText = 'COLETADO';
     } else if (isUnlocked) {
       bgColor = AppTheme.surface(context);
-      border = Border.all(color: const Color(0xFFD08A45), width: 3);
+      border = Border.all(color: isDark ? const Color(0xFFD08A45) : const Color(0xFF9A5B1A), width: 3);
       shadows = [
         BoxShadow(
-          color: const Color(0xFFD08A45).withValues(alpha: 0.45),
+          color: (isDark ? const Color(0xFFD08A45) : const Color(0xFF9A5B1A)).withValues(alpha: 0.45),
           blurRadius: 14,
           spreadRadius: 3,
         ),
       ];
-      icon = const Text('🏺', style: TextStyle(fontSize: 28));
+      icon = const ExcludeSemantics(child: Text('🏺', style: TextStyle(fontSize: 28)));
       badgeText = 'ABRIR BAÚ';
     } else {
       bgColor = isDark ? const Color(0xFF19231F) : const Color(0xFFE2DFD4);
@@ -452,19 +462,26 @@ class TrailCanvasView extends StatelessWidget {
           offset: const Offset(0, 2),
         ),
       ];
-      icon = const Text('🔒', style: TextStyle(fontSize: 22));
+      icon = const ExcludeSemantics(child: Text('🔒', style: TextStyle(fontSize: 22)));
       badgeText = 'BLOQUEADO';
     }
 
-    return GestureDetector(
-      onTap: () {
-        if (isCollected) {
-          onCollectedChestTap(cap, chest);
-        } else if (isUnlocked && chest != null) {
-          onChestTap(cap, chest);
-        }
-      },
-      child: Column(
+    return Semantics(
+      button: true,
+      enabled: isCollected || (isUnlocked && chest != null),
+      label: 'Baú do capítulo ${cap.titulo}: $badgeText',
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          onTap: () {
+            if (isCollected) {
+              onCollectedChestTap(cap, chest);
+            } else if (isUnlocked && chest != null) {
+              onChestTap(cap, chest);
+            }
+          },
+          borderRadius: BorderRadius.circular(24),
+          child: Column(
         children: [
           Container(
             width: 78,
@@ -481,22 +498,24 @@ class TrailCanvasView extends StatelessWidget {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
             decoration: BoxDecoration(
-              color: isUnlocked ? const Color(0xFFD08A45) : (isDark ? const Color(0xFF1C2824) : Colors.white),
+              color: isUnlocked ? (isDark ? const Color(0xFFD08A45) : const Color(0xFF9A5B1A)) : (isDark ? const Color(0xFF1C2824) : Colors.white),
               borderRadius: BorderRadius.circular(12),
               border: Border.all(
-                color: isUnlocked ? const Color(0xFFA56627) : AppTheme.border(context),
+                color: isUnlocked ? const Color(0xFF6B3B00) : AppTheme.border(context),
               ),
             ),
             child: Text(
               badgeText,
               style: TextStyle(
-                fontSize: 10,
+                fontSize: 12,
                 fontWeight: FontWeight.bold,
                 color: isUnlocked ? Colors.white : AppTheme.textSecondary(context),
               ),
             ),
           ),
         ],
+      ),
+      ),
       ),
     );
   }

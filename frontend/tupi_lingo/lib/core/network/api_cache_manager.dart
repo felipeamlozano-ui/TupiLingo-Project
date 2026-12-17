@@ -26,6 +26,8 @@ class ApiCacheManager {
   static const String _prefix = 'enc_http_cache_';
   static const String _timePrefix = 'http_cache_time_';
   static const int _maxLruEntries = 50;
+  static const int _maxDiskEntries = 30;
+  static const Duration _diskTtl = Duration(days: 7);
 
   /// Cache em memória RAM (LRU) para resposta instantânea em 0ms após a primeira decifração
   final LinkedHashMap<String, String> _lruRamCache = LinkedHashMap<String, String>();
@@ -81,6 +83,15 @@ class ApiCacheManager {
     // 2. Consulta em disco cifrada (AES-256-GCM)
     try {
       final prefs = await _getPrefs();
+      final ts = prefs.getInt(_scopedTimeKey(url));
+      if (ts != null) {
+        final age = DateTime.now().millisecondsSinceEpoch - ts;
+        if (age > _diskTtl.inMilliseconds) {
+          await prefs.remove(cacheKey);
+          await prefs.remove(_scopedTimeKey(url));
+          return null;
+        }
+      }
       final encryptedPayload = prefs.getString(cacheKey);
       if (encryptedPayload == null || encryptedPayload.isEmpty) {
         return null;
@@ -93,7 +104,9 @@ class ApiCacheManager {
       }
       return null;
     } catch (e) {
-      debugPrint('[ApiCacheManager] Erro ao ler/decifrar cache de $url: $e');
+      if (kDebugMode) {
+        debugPrint('[ApiCacheManager] Erro ao ler/decifrar cache de $url: $e');
+      }
       return null;
     }
   }
@@ -101,7 +114,9 @@ class ApiCacheManager {
   /// Salva a resposta cifrada com AES-256-GCM no disco e na memória RAM (LRU)
   Future<void> saveResponse(String url, String body) async {
     if (_isCacheForbidden(url)) {
-      debugPrint('[ApiCacheManager] Cache rejeitado por política de segurança Zero-Trust: $url');
+      if (kDebugMode) {
+        debugPrint('[ApiCacheManager] Cache rejeitado por política de segurança Zero-Trust: $url');
+      }
       return;
     }
 
@@ -116,8 +131,40 @@ class ApiCacheManager {
       final prefs = await _getPrefs();
       await prefs.setString(cacheKey, encryptedPayload);
       await prefs.setInt(_scopedTimeKey(url), DateTime.now().millisecondsSinceEpoch);
+      await _evictDiskCacheIfNeeded(prefs);
     } catch (e) {
-      debugPrint('[ApiCacheManager] Erro ao cifrar/gravar cache de $url: $e');
+      if (kDebugMode) {
+        debugPrint('[ApiCacheManager] Erro ao cifrar/gravar cache de $url: $e');
+      }
+    }
+  }
+
+  Future<void> _evictDiskCacheIfNeeded(SharedPreferences prefs) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final ttlMs = _diskTtl.inMilliseconds;
+    final timeKeys = prefs.getKeys().where((k) => k.startsWith(_timePrefix)).toList();
+
+    final entries = <MapEntry<String, int>>[];
+    for (final tk in timeKeys) {
+      final ts = prefs.getInt(tk) ?? 0;
+      final cacheKey = '$_prefix${tk.substring(_timePrefix.length)}';
+      if (now - ts > ttlMs) {
+        await prefs.remove(tk);
+        await prefs.remove(cacheKey);
+      } else {
+        entries.add(MapEntry(tk, ts));
+      }
+    }
+
+    if (entries.length > _maxDiskEntries) {
+      entries.sort((a, b) => a.value.compareTo(b.value));
+      final toRemove = entries.length - _maxDiskEntries;
+      for (var i = 0; i < toRemove; i++) {
+        final tk = entries[i].key;
+        final cacheKey = '$_prefix${tk.substring(_timePrefix.length)}';
+        await prefs.remove(tk);
+        await prefs.remove(cacheKey);
+      }
     }
   }
 

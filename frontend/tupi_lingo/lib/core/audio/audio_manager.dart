@@ -21,18 +21,22 @@ class AudioManager {
   AudioPlayer? _incorrectPlayer;
   AudioPlayer? _chestPlayer;
 
-  // Round-robin pool de 3 micro-players dedicados a toque rápido
+  // Round-robin pool de 2 micro-players dedicados a toque rápido
   final List<AudioPlayer> _tapPlayers = [];
   int _currentTapIndex = 0;
-  static const int _tapPoolSize = 3;
+  static const int _tapPoolSize = 2;
 
   bool _initialized = false;
+  Future<void>? _initFuture;
 
-  /// Inicializa e pré-aquece o Warm AudioPool na inicialização do app.
-  Future<void> initialize() async {
-    if (_initialized) return;
+  /// Inicializa e pré-aquece o Warm AudioPool (lazy no primeiro play ou sob demanda).
+  Future<void> initialize() {
+    if (_initialized) return Future.value();
+    return _initFuture ??= _doInitialize();
+  }
+
+  Future<void> _doInitialize() async {
     _initialized = true;
-
     try {
       await Future.wait([
         _preloadPlayer(_assetCorrect, 0.8).then((p) => _correctPlayer = p),
@@ -43,9 +47,13 @@ class AudioManager {
           _tapPlayers.add(p);
         }),
       ]);
-      debugPrint('[AudioManager] Warm AudioPool inicializado e pré-aquecido com sucesso.');
+      if (kDebugMode) {
+        debugPrint('[AudioManager] Warm AudioPool inicializado e pré-aquecido com sucesso.');
+      }
     } catch (e) {
-      debugPrint('[AudioManager] Erro ao pré-aquecer Warm AudioPool: $e');
+      if (kDebugMode) {
+        debugPrint('[AudioManager] Erro ao pré-aquecer Warm AudioPool: $e');
+      }
     }
   }
 
@@ -57,7 +65,9 @@ class AudioManager {
       await player.setVolume(volume);
       await player.setSource(AssetSource(assetPath));
     } catch (e) {
-      debugPrint('[AudioManager] Erro ao pré-carregar som $assetPath: $e');
+      if (kDebugMode) {
+        debugPrint('[AudioManager] Erro ao pré-carregar som $assetPath: $e');
+      }
     }
     return player;
   }
@@ -75,10 +85,13 @@ class AudioManager {
       HapticFeedback.mediumImpact();
     }
 
+    await initialize();
     if (_correctPlayer != null) {
       unawaited(
         _correctPlayer!.seek(Duration.zero).then((_) => _correctPlayer!.resume()).catchError((e) {
-          debugPrint('[AudioManager] Falha no playback de acerto: $e');
+          if (kDebugMode) {
+            debugPrint('[AudioManager] Falha no playback de acerto: $e');
+          }
         }),
       );
     }
@@ -97,10 +110,13 @@ class AudioManager {
       HapticFeedback.heavyImpact();
     }
 
+    await initialize();
     if (_incorrectPlayer != null) {
       unawaited(
         _incorrectPlayer!.seek(Duration.zero).then((_) => _incorrectPlayer!.resume()).catchError((e) {
-          debugPrint('[AudioManager] Falha no playback de erro: $e');
+          if (kDebugMode) {
+            debugPrint('[AudioManager] Falha no playback de erro: $e');
+          }
         }),
       );
     }
@@ -119,6 +135,7 @@ class AudioManager {
       HapticFeedback.selectionClick();
     }
 
+    await initialize();
     if (_tapPlayers.isNotEmpty) {
       final player = _tapPlayers[_currentTapIndex];
       _currentTapIndex = (_currentTapIndex + 1) % _tapPlayers.length;
@@ -145,10 +162,13 @@ class AudioManager {
       HapticFeedback.heavyImpact();
     }
 
+    await initialize();
     if (_chestPlayer != null) {
       unawaited(
         _chestPlayer!.seek(Duration.zero).then((_) => _chestPlayer!.resume()).catchError((e) {
-          debugPrint('[AudioManager] Falha no playback de baú: $e');
+          if (kDebugMode) {
+            debugPrint('[AudioManager] Falha no playback de baú: $e');
+          }
         }),
       );
     }

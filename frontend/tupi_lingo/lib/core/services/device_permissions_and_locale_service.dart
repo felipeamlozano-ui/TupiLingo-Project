@@ -51,12 +51,6 @@ class DevicePermissionsAndLocaleService {
         if (!notifStatus.isGranted) {
           await Permission.notification.request();
         }
-
-        // 2. Localização aproximada para país (Zero-PII)
-        final locationStatus = await Permission.locationWhenInUse.status;
-        if (!locationStatus.isGranted) {
-          await Permission.locationWhenInUse.request();
-        }
       }
 
       // 3. Resolução segura de país (Zero-PII)

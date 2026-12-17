@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:tupi_lingo/features/settings/data/settings_service.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import '../../domain/entities/indigenous_reward.dart';
 import '../particle_system/particle_pool.dart';
@@ -146,12 +147,20 @@ class _IndigenousArtifactChestState extends State<IndigenousArtifactChest>
 
   @override
   Widget build(BuildContext context) {
-    return Center(
+    final reducedMotion = SettingsService.instance.effectiveReducedMotion(context);
+    return TickerMode(
+      enabled: !reducedMotion,
+      child: Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           // Área da Urna e Efeitos Visuais
-          GestureDetector(
+          Semantics(
+            button: true,
+            label: _state == ChestAnimState.idle
+                ? 'Abrir baú de artefato indígena'
+                : 'Baú de artefato indígena',
+            child: GestureDetector(
             onTap: _onTapChest,
             child: SizedBox(
               width: 300,
@@ -290,6 +299,7 @@ class _IndigenousArtifactChestState extends State<IndigenousArtifactChest>
               ),
             ),
           ),
+          ),
 
           const SizedBox(height: 12),
 
@@ -311,6 +321,7 @@ class _IndigenousArtifactChestState extends State<IndigenousArtifactChest>
             _buildRewardLoreCard(),
         ],
       ),
+    ),
     );
   }
 

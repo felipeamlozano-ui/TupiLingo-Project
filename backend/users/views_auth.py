@@ -94,6 +94,13 @@ def login_user(request):
     if not password:
         return JsonResponse({'error': 'Por favor, digite sua senha.'}, status=400)
 
+    from django.core.cache import cache
+    rl_key = f"login_rl:{email}"
+    attempts = cache.get(rl_key, 0)
+    if attempts >= 10:
+        return JsonResponse({'error': 'Muitas tentativas de login. Aguarde alguns minutos.'}, status=429)
+    cache.set(rl_key, attempts + 1, timeout=300)
+
     try:
         supabase_url, service_key = _get_supabase_config()
         url = f"{supabase_url}/auth/v1/token?grant_type=password"
@@ -171,8 +178,8 @@ def register_account(request):
 
     if not email or not EMAIL_REGEX.match(email):
         return JsonResponse({'error': 'Formato de e-mail inválido.'}, status=400)
-    if not password or len(password) < 6:
-        return JsonResponse({'error': 'A senha deve conter no mínimo 6 caracteres.'}, status=400)
+    if not password or len(password) < 8:
+        return JsonResponse({'error': 'A senha deve conter no mínimo 8 caracteres.'}, status=400)
 
     # 1. Verificação proativa no Django: bloqueia cadastros duplicados com resposta segura
     from users.models import UserProfile

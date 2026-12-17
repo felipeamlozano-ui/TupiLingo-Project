@@ -13,7 +13,9 @@ from app.ai.ping_race import get_redis_client
 
 logger = logging.getLogger('platform_telemetry.security')
 
-ALLOWED_DEV_EMAIL = "felipe.a.m.lozano@gmail.com"
+def _get_allowed_dev_email() -> str:
+    import os
+    return (getattr(settings, 'DEV_ALLOWED_EMAIL', None) or os.environ.get('DEV_ALLOWED_EMAIL', '')).strip().lower()
 MAX_FAILED_ATTEMPTS = 5
 RATE_LIMIT_PER_MINUTE = 5
 COOLDOWN_SECONDS = 60
@@ -78,7 +80,8 @@ def request_otp(email: str, client_ip: str, passcode: str = "") -> Tuple[bool, s
         return False, "Master Passcode ausente ou incorreto.", 401, None
 
     email = (email or "").strip().lower()
-    if email != ALLOWED_DEV_EMAIL.lower():
+    allowed_email = _get_allowed_dev_email()
+    if not allowed_email or email != allowed_email:
         logger.warning(f"[OTP Security] Tentativa de emissão de OTP para email não autorizado: {email}")
         return False, "Acesso negado: email não autorizado para funções de desenvolvedor.", 403, None
 
@@ -254,7 +257,8 @@ def verify_otp(email: str, code: str, client_ip: str) -> Tuple[bool, str, int, O
     Retorna: (sucesso: bool, mensagem: str, status_code: int, session_token: Optional[str])
     """
     email = (email or "").strip().lower()
-    if email != ALLOWED_DEV_EMAIL.lower():
+    allowed_email = _get_allowed_dev_email()
+    if not allowed_email or email != allowed_email:
         return False, "Email não autorizado.", 403, None
 
     r = get_redis_client()

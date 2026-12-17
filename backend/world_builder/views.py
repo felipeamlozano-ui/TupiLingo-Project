@@ -7,6 +7,7 @@ from rest_framework import viewsets, status
 from rest_framework.response import Response
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import AllowAny, IsAdminUser
+from platform_telemetry.permissions import IsAdminOrDevSession
 
 from .models import (
     WorldMap,
@@ -42,36 +43,43 @@ logger = logging.getLogger('world_builder')
 class TerritoryViewSet(viewsets.ModelViewSet):
     queryset = Territory.objects.all()
     serializer_class = TerritorySerializer
+    permission_classes = [IsAdminOrDevSession]
 
 
 class VillageViewSet(viewsets.ModelViewSet):
     queryset = Village.objects.all()
     serializer_class = VillageSerializer
+    permission_classes = [IsAdminOrDevSession]
 
 
 class RiverViewSet(viewsets.ModelViewSet):
     queryset = River.objects.all()
     serializer_class = RiverSerializer
+    permission_classes = [IsAdminOrDevSession]
 
 
 class TrailViewSet(viewsets.ModelViewSet):
     queryset = Trail.objects.all()
     serializer_class = TrailSerializer
+    permission_classes = [IsAdminOrDevSession]
 
 
 class TimelineEpochViewSet(viewsets.ModelViewSet):
     queryset = TimelineEpoch.objects.all()
     serializer_class = TimelineEpochSerializer
+    permission_classes = [IsAdminOrDevSession]
 
 
 class HistoricalOverlayViewSet(viewsets.ModelViewSet):
     queryset = HistoricalOverlay.objects.all()
     serializer_class = HistoricalOverlaySerializer
+    permission_classes = [IsAdminOrDevSession]
 
 
 class QuestViewSet(viewsets.ModelViewSet):
     queryset = Quest.objects.all()
     serializer_class = QuestSerializer
+    permission_classes = [IsAdminOrDevSession]
 
 
 # ─── Publish Pipeline: Draft → Validation → Snapshot → Publish → Rollback ──
@@ -118,7 +126,7 @@ def get_active_world_bundle(request):
 
 
 @api_view(['POST'])
-@permission_classes([AllowAny])
+@permission_classes([IsAdminOrDevSession])
 def publish_world_version(request):
     """
     Publicação e versionamento de mapas e dados geográficos.
@@ -145,6 +153,12 @@ def publish_world_version(request):
             'npcs': NPCSerializer(NPC.objects.all(), many=True).data,
             'artifacts': CulturalArtifactSerializer(CulturalArtifact.objects.all(), many=True).data,
         }
+
+    if len(json.dumps(bundle).encode('utf-8')) > 2 * 1024 * 1024:
+        return Response(
+            {'success': False, 'error': 'snapshot_data excede o limite de 2MB.'},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
 
     world_map, _ = WorldMap.objects.get_or_create(
         is_active=True,
@@ -173,6 +187,7 @@ def publish_world_version(request):
 
 
 @api_view(['POST'])
+@permission_classes([IsAdminOrDevSession])
 def rollback_world_version(request):
     """
     Executa rollback imediato para uma versão histórica do mundo.

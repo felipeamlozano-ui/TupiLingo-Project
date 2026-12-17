@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:tupi_lingo/core/theme/app_theme.dart';
+import 'package:tupi_lingo/features/settings/data/settings_service.dart';
 
 /// Widget de exercício de preenchimento de lacunas com sistema de tradução instantânea
 /// estilo Duolingo: ao tocar em qualquer palavra da sentença, um balão de tradução direta
@@ -223,7 +224,8 @@ class _FillInTheBlankViewState extends State<FillInTheBlankView> {
                                       fontSize: 16,
                                     ),
                                   ),
-                                  if (_selectedPhonetic != null) ...[
+                                  if (_selectedPhonetic != null &&
+                                      SettingsService.instance.phoneticGuide) ...[
                                     const SizedBox(width: 8),
                                     Text(
                                       '[${_selectedPhonetic!}]',
@@ -248,12 +250,12 @@ class _FillInTheBlankViewState extends State<FillInTheBlankView> {
                             ],
                           ),
                         ),
-                        GestureDetector(
-                          onTap: () => setState(() => _selectedWord = null),
-                          child: Container(
-                            padding: const EdgeInsets.all(4),
-                            child: const Icon(Icons.close_rounded, color: Colors.white70, size: 18),
-                          ),
+                        IconButton(
+                          tooltip: 'Fechar tradução',
+                          onPressed: () => setState(() => _selectedWord = null),
+                          icon: const Icon(Icons.close_rounded, color: Colors.white70, size: 18),
+                          constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+                          padding: EdgeInsets.zero,
                         ),
                       ],
                     ),

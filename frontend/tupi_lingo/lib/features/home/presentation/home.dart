@@ -50,6 +50,8 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, WidgetsBindingObserver {
   int _currentTabIndex = 0; // 0: Trilha, 1: Prática, 2: Perfil, 3: Admin (se autorizado)
+  final Set<int> _mountedTabs = {0};
+  List<Map<String, String>>? _cachedVocabularyBank;
   int _selectedCapituloIndex = 0;
   bool _isAdmin = false;
 
@@ -94,6 +96,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
 
   // Vocabulário dinâmico atrelado à evolução do usuário na trilha
   List<Map<String, String>> get _vocabularyBank {
+    if (_cachedVocabularyBank != null) return _cachedVocabularyBank!;
     final unlocked = TrailVocabularyRepository.getUnlockedVocabulary(_highestChapterReached);
     if (_vocabCategoryFilter != 'Todas') {
       return unlocked
@@ -542,7 +545,10 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
 
   void _switchTab(int index) {
     if (_currentTabIndex != index) {
-      setState(() => _currentTabIndex = index);
+      setState(() {
+        _currentTabIndex = index;
+        _mountedTabs.add(index);
+      });
       // Otimização Térmica e de Bateria: Para os tickers ao sair da trilha
       if (index == 0) {
         _resetIdleTimer();
@@ -777,15 +783,20 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
             ),
             TickerMode(
               enabled: currentTab == 1,
-              child: RepaintBoundary(child: _buildPraticaTab()),
+              child: _mountedTabs.contains(1)
+                  ? RepaintBoundary(child: _buildPraticaTab())
+                  : const SizedBox.shrink(),
             ),
             TickerMode(
               enabled: currentTab == 2,
-              child: const RepaintBoundary(child: ProfileScreen()),
+              child: _mountedTabs.contains(2)
+                  ? const RepaintBoundary(child: ProfileScreen())
+                  : const SizedBox.shrink(),
             ),
             TickerMode(
               enabled: currentTab == 3,
-              child: RepaintBoundary(
+              child: _mountedTabs.contains(3)
+                  ? RepaintBoundary(
                 child: SettingsScreen(
                   onReplayTour: () {
                     _switchTab(0);
@@ -808,12 +819,15 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
                     });
                   },
                 ),
-              ),
+              )
+                  : const SizedBox.shrink(),
             ),
             if (_isAdmin)
               TickerMode(
                 enabled: currentTab == 4,
-                child: const RepaintBoundary(child: AdminScreen()),
+                child: _mountedTabs.contains(4)
+                    ? const RepaintBoundary(child: AdminScreen())
+                    : const SizedBox.shrink(),
               ),
           ],
         );
@@ -839,7 +853,6 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin, 
             body: Listener(
               behavior: HitTestBehavior.translucent,
               onPointerDown: (_) => _resetIdleTimer(),
-              onPointerMove: (_) => _resetIdleTimer(),
               child: SafeArea(
                 bottom: false,
                 child: Row(

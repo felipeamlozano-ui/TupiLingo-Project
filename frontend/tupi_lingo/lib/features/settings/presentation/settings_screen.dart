@@ -1,8 +1,11 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:tupi_lingo/core/accessibility/accessibility_helpers.dart';
+import 'package:tupi_lingo/core/config/app_config.dart';
 import 'package:tupi_lingo/core/theme/app_theme.dart';
 import 'package:tupi_lingo/core/audio/audio_manager.dart';
 import 'package:tupi_lingo/core/network/api_cache_manager.dart';
@@ -84,6 +87,136 @@ class _SettingsScreenState extends State<SettingsScreen> {
             padding: const EdgeInsets.all(16),
             sliver: SliverList(
               delegate: SliverChildListDelegate([
+                // 0. Acessibilidade & Inclusão
+                _buildSectionHeader(context, 'ACESSIBILIDADE & INCLUSÃO', Icons.accessibility_new_rounded, primaryColor),
+                _buildCard(
+                  context,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                'Tamanho da Fonte',
+                                style: TextStyle(
+                                  color: AppTheme.textPrimary(context),
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              Text(
+                                '${(SettingsService.instance.fontScale * 100).round()}%',
+                                style: TextStyle(
+                                  color: primaryColor,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ],
+                          ),
+                          Slider(
+                            value: SettingsService.instance.fontScale,
+                            min: 0.85,
+                            max: 2.0,
+                            divisions: 23,
+                            label: '${(SettingsService.instance.fontScale * 100).round()}%',
+                            activeColor: primaryColor,
+                            onChanged: (v) => SettingsService.instance.setFontScale(v),
+                          ),
+                          Text(
+                            'Prévia: Eikuaa nde rapo (Conheça suas raízes)',
+                            style: TextStyle(
+                              color: AppTheme.textSecondary(context),
+                              fontSize: 13 * SettingsService.instance.fontScale,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const Divider(height: 1),
+                    _buildSwitchTile(
+                      context,
+                      title: 'Alto Contraste (AAA)',
+                      subtitle: 'Cores de contraste máximo para leitura',
+                      icon: Icons.contrast_rounded,
+                      value: SettingsService.instance.highContrast,
+                      onChanged: (v) => SettingsService.instance.setHighContrast(v),
+                    ),
+                    const Divider(height: 1),
+                    _buildSwitchTile(
+                      context,
+                      title: 'Modo Dislexia',
+                      subtitle: 'Maior espaçamento entre letras e linhas',
+                      icon: Icons.text_fields_rounded,
+                      value: SettingsService.instance.dyslexiaFriendly,
+                      onChanged: (v) => SettingsService.instance.setDyslexiaFriendly(v),
+                    ),
+                    const Divider(height: 1),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                      child: Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(8),
+                            decoration: BoxDecoration(
+                              color: primaryColor.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Icon(Icons.palette_outlined, color: primaryColor, size: 20),
+                          ),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Text(
+                              'Filtro de Daltonismo',
+                              style: TextStyle(
+                                color: AppTheme.textPrimary(context),
+                                fontSize: 14,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                          DropdownButton<ColorBlindMode>(
+                            value: SettingsService.instance.colorBlindMode,
+                            underline: const SizedBox.shrink(),
+                            items: ColorBlindMode.values
+                                .map((m) => DropdownMenuItem(
+                                      value: m,
+                                      child: Text(m.label, style: const TextStyle(fontSize: 13)),
+                                    ))
+                                .toList(),
+                            onChanged: (m) {
+                              if (m != null) SettingsService.instance.setColorBlindMode(m);
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+                    const Divider(height: 1),
+                    _buildSwitchTile(
+                      context,
+                      title: 'Alertas Visuais de Áudio',
+                      subtitle: 'Exibe legendas visuais para sons de acerto e erro',
+                      icon: Icons.subtitles_rounded,
+                      value: SettingsService.instance.visualAudioCues,
+                      onChanged: (v) => SettingsService.instance.setVisualAudioCues(v),
+                    ),
+                    const Divider(height: 1),
+                    _buildSwitchTile(
+                      context,
+                      title: 'Reduzir Movimento',
+                      subtitle: 'Pausa animações contínuas e efeitos de partículas',
+                      icon: Icons.motion_photos_off_rounded,
+                      value: SettingsService.instance.reducedMotion,
+                      onChanged: (v) => SettingsService.instance.setReducedMotion(v),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 24),
+
                 // 1. Áudio e Feedback
                 _buildSectionHeader(context, 'ÁUDIO E SENSAÇÃO', Icons.volume_up_rounded, primaryColor),
                 _buildCard(
@@ -319,33 +452,35 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         );
                       },
                     ),
-                    const Divider(height: 1),
-                    ListTile(
-                      leading: Container(
-                        padding: const EdgeInsets.all(8),
-                        decoration: BoxDecoration(
-                          color: primaryColor.withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(10),
+                    if (!kReleaseMode) ...[
+                      const Divider(height: 1),
+                      ListTile(
+                        leading: Container(
+                          padding: const EdgeInsets.all(8),
+                          decoration: BoxDecoration(
+                            color: primaryColor.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Icon(Icons.dns_rounded, color: primaryColor, size: 20),
                         ),
-                        child: Icon(Icons.dns_rounded, color: primaryColor, size: 20),
-                      ),
-                      title: Text(
-                        'Servidor da API (Backend)',
-                        style: TextStyle(
-                          color: AppTheme.textPrimary(context),
-                          fontSize: 14,
-                          fontWeight: FontWeight.bold,
+                        title: Text(
+                          'Servidor da API (Backend)',
+                          style: TextStyle(
+                            color: AppTheme.textPrimary(context),
+                            fontSize: 14,
+                            fontWeight: FontWeight.bold,
+                          ),
                         ),
+                        subtitle: Text(
+                          dotenv.env['API_URL'] ?? 'http://127.0.0.1:8000',
+                          style: TextStyle(color: AppTheme.textSecondary(context), fontSize: 12),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        trailing: const Icon(Icons.edit_rounded, size: 16),
+                        onTap: () => _showEditServerDialog(context),
                       ),
-                      subtitle: Text(
-                        dotenv.env['API_URL'] ?? 'http://127.0.0.1:8000',
-                        style: TextStyle(color: AppTheme.textSecondary(context), fontSize: 12),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      trailing: const Icon(Icons.edit_rounded, size: 16),
-                      onTap: () => _showEditServerDialog(context),
-                    ),
+                    ],
                     const Divider(height: 1),
                     Padding(
                       padding: const EdgeInsets.all(16),
@@ -354,7 +489,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         children: [
                           Text('TupiLingo Versão', style: TextStyle(color: AppTheme.textSecondary(context), fontSize: 13)),
                           Text(
-                            '1.2.0 • Pindorama Edition',
+                            '${AppConfig.appVersion} • Pindorama Edition',
                             style: TextStyle(color: primaryColor, fontSize: 13, fontWeight: FontWeight.bold),
                           ),
                         ],
@@ -455,9 +590,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final controller = TextEditingController(text: currentUrl);
     bool isDetecting = false;
 
-    if (!context.mounted) return;
+    if (!context.mounted) {
+      controller.dispose();
+      return;
+    }
 
-    await showModalBottomSheet<void>(
+    try {
+      await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: AppTheme.surface(context),
@@ -580,5 +719,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
         );
       },
     );
+    } finally {
+      controller.dispose();
+    }
   }
 }

@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:tupi_lingo/features/settings/data/settings_service.dart';
 
 /// Humores e estados emocionais do Mascote Tupi
 enum MascotMood {
@@ -66,7 +67,7 @@ class _MascotAvatarState extends State<MascotAvatar> with SingleTickerProviderSt
       label: 'Mascote Tupi: ${widget.mood.name}',
       child: RepaintBoundary(
         child: TickerMode(
-          enabled: widget.animate,
+          enabled: widget.animate && !SettingsService.instance.effectiveReducedMotion(context),
           child: AnimatedBuilder(
             animation: _animController,
             child: SizedBox(

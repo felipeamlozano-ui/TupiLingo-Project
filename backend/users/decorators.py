@@ -151,9 +151,9 @@ def supabase_auth_required(view_func):
                     options=decode_options,
                     leeway=60,
                 )
-        except jwt.InvalidAudienceError:
-            logger.warning("Rejeitando token JWT com aud incompatível.")
-            return JsonResponse({'error': 'Finalidade do token incompatível com acesso autenticado.'}, status=401)
+        except (jwt.InvalidAudienceError, jwt.InvalidSignatureError, jwt.DecodeError, jwt.InvalidAlgorithmError) as e:
+            logger.warning("Rejeitando token JWT inválido (%s).", type(e).__name__)
+            return JsonResponse({'error': 'Token inválido ou expirado.'}, status=401)
         except jwt.ExpiredSignatureError:
             logger.warning("Rejeitando token JWT expirado.")
             return JsonResponse({'error': 'Token inválido ou expirado.'}, status=401)
@@ -196,21 +196,28 @@ def supabase_auth_required(view_func):
 
 
 def is_request_admin(request) -> bool:
-    """Verifica se o usuário autenticado na requisição é administrador/staff."""
+    """Verifica se o usuário autenticado na requisição é administrador/staff (com cache de 60s)."""
     if not hasattr(request, 'user_data') or not request.user_data:
         return False
     email = (request.user_data.get('email') or '').strip().lower()
     if not email:
         return False
 
+    cache_key = f"is_admin:{email}"
+    cached = cache.get(cache_key)
+    if cached is not None:
+        return bool(cached)
+
     from django.contrib.auth.models import User
     from django.db.models import Q
 
     # Verifica Django User com is_staff=True ou is_superuser=True por email ou username exato
-    return User.objects.filter(
+    is_admin = User.objects.filter(
         Q(email__iexact=email) | Q(username__iexact=email),
         Q(is_staff=True) | Q(is_superuser=True)
     ).exists()
+    cache.set(cache_key, is_admin, timeout=60)
+    return is_admin
 
 
 def staff_required(view_func):

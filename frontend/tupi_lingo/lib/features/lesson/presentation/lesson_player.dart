@@ -736,14 +736,15 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> with TickerProv
     final isVocab = currentItem['is_vocab'] == true;
 
     return Scaffold(
-      backgroundColor: _TupiColors.background,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       appBar: AppBar(
-        backgroundColor: _TupiColors.background,
+        backgroundColor: Theme.of(context).scaffoldBackgroundColor,
         elevation: 0,
-        foregroundColor: Colors.black,
-        title: Text(_licao?['titulo'] ?? '', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: _TupiColors.accent)),
+        foregroundColor: Theme.of(context).colorScheme.onSurface,
+        title: Text(_licao?['titulo'] ?? '', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Theme.of(context).colorScheme.secondary)),
         centerTitle: true,
         leading: IconButton(
+          tooltip: 'Sair da lição',
           icon: const Icon(Icons.close_rounded),
           onPressed: () => Navigator.pop(context),
         ),

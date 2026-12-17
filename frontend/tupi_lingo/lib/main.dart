@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/foundation.dart' show kDebugMode, kIsWeb;
+import 'package:flutter/foundation.dart' show kDebugMode, kIsWeb, kReleaseMode;
+import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:tupi_lingo/core/accessibility/accessibility_helpers.dart';
 import 'package:flutter_web_plugins/url_strategy.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:tupi_lingo/features/home/presentation/home.dart';
@@ -33,6 +36,7 @@ Future<void> main() async {
   // Configura estratégia de URL: no GitHub Pages (hospedagem estática),
   // usa hash strategy para navegação e recarregamento (F5) 100% livres de 404.
   if (kIsWeb) {
+    SemanticsBinding.instance.ensureSemantics();
     if (Uri.base.host.contains('github.io') || Uri.base.path.contains('/TupiLingo-Project/app')) {
       setUrlStrategy(null);
     } else {
@@ -108,9 +112,9 @@ API_URL=${const String.fromEnvironment('API_URL')}
   await SettingsService.instance.initialize();
   AudioManager.instance.initialize();
 
-  // Modo Imersivo para tela cheia em dispositivos móveis
+  // Edge-to-edge preserva barras do sistema e acessibilidade (TalkBack/gestos)
   if (!kIsWeb) {
-    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   }
 
   Supabase.instance.client.auth.onAuthStateChange.listen((data) {
@@ -208,10 +212,11 @@ class _AuthGateState extends State<AuthGate> {
           ? null
           : rawCached;
 
-      // Consulta dinâmica de fallback ao túnel Cloudflare via Supabase Storage
+      // Consulta dinâmica de fallback ao túnel Cloudflare sem bloquear o AuthGate
       String? dynamicTunnelUrl;
       try {
-        dynamicTunnelUrl = await AppConfig.refreshTunnelUrl();
+        dynamicTunnelUrl = await AppConfig.refreshTunnelUrl()
+            .timeout(const Duration(milliseconds: 1200), onTimeout: () => null);
       } catch (_) {}
 
       // Lista de candidatos de rede testados em paralelo:
@@ -221,7 +226,7 @@ class _AuthGateState extends State<AuthGate> {
         if (dynamicTunnelUrl != null && dynamicTunnelUrl.isNotEmpty) dynamicTunnelUrl,
         configuredUrl,
         AppConfig.flyProductionUrl,
-        if (!isHttpsWeb && (kDebugMode || !kIsWeb)) ...[
+        if (!isHttpsWeb && kDebugMode) ...[
           'http://127.0.0.1:8000',
           'http://10.0.2.2:8000',
         ],
@@ -534,6 +539,7 @@ class _AuthGateState extends State<AuthGate> {
   }
 
   Future<void> _showServerConfigDialog(BuildContext context) async {
+    if (kReleaseMode) return;
     final prefs = await SharedPreferences.getInstance();
     final currentUrl = prefs.getString('tupilingo_last_winning_api_url') ??
         dotenv.env['API_URL'] ??
@@ -541,9 +547,13 @@ class _AuthGateState extends State<AuthGate> {
     final controller = TextEditingController(text: currentUrl);
     bool isDetecting = false;
 
-    if (!context.mounted) return;
+    if (!context.mounted) {
+      controller.dispose();
+      return;
+    }
 
-    await showModalBottomSheet<void>(
+    try {
+      await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: AppTheme.surface(context),
@@ -672,25 +682,81 @@ class _AuthGateState extends State<AuthGate> {
         );
       },
     );
+    } finally {
+      controller.dispose();
+    }
   }
 }
 
 class MyApp extends StatelessWidget {
   const MyApp({super.key});
 
+  ThemeData _applyA11yTheme(ThemeData base, SettingsService settings) {
+    if (!settings.dyslexiaFriendly) return base;
+    return base.copyWith(
+      textTheme: AppTheme.applyDyslexiaTypography(base.textTheme),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<ThemeMode>(
-      valueListenable: ThemeNotifier.instance,
-      builder: (context, currentMode, _) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        ThemeNotifier.instance,
+        SettingsService.instance,
+      ]),
+      builder: (context, _) {
+        final currentMode = ThemeNotifier.instance.value;
+        final settings = SettingsService.instance;
+        final lightTheme = _applyA11yTheme(
+          settings.highContrast
+              ? AppTheme.highContrastLightTheme
+              : AppTheme.lightTheme,
+          settings,
+        );
+        final darkTheme = _applyA11yTheme(
+          settings.highContrast
+              ? AppTheme.highContrastDarkTheme
+              : AppTheme.darkTheme,
+          settings,
+        );
+
         return MaterialApp(
           debugShowCheckedModeBanner: false,
           title: 'TupiLingo',
-          theme: AppTheme.lightTheme,
-          darkTheme: AppTheme.darkTheme,
+          locale: const Locale('pt', 'BR'),
+          supportedLocales: const [
+            Locale('pt', 'BR'),
+            Locale('en', 'US'),
+          ],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          theme: lightTheme,
+          darkTheme: darkTheme,
+          highContrastTheme: _applyA11yTheme(
+            AppTheme.highContrastLightTheme,
+            settings,
+          ),
+          highContrastDarkTheme: _applyA11yTheme(
+            AppTheme.highContrastDarkTheme,
+            settings,
+          ),
           themeMode: currentMode,
           initialRoute: '/',
-          builder: (context, child) => child ?? const SizedBox.shrink(),
+          builder: (context, child) {
+            final mq = MediaQuery.of(context);
+            final systemScale = mq.textScaler.scale(1.0);
+            final effectiveScale =
+                (systemScale * settings.fontScale).clamp(0.85, 2.0);
+            return MediaQuery(
+              data: mq.copyWith(
+                textScaler: TextScaler.linear(effectiveScale),
+              ),
+              child: ColorBlindFilter(
+                mode: settings.colorBlindMode,
+                child: child ?? const SizedBox.shrink(),
+              ),
+            );
+          },
           routes: {
             '/': (_) => const AuthGate(),
             '/login': (_) => const LoginScreen(),
@@ -721,9 +787,9 @@ class WelcomeScreen extends StatelessWidget {
   const WelcomeScreen({super.key});
 
   static const Color backgroundColor = Color(0xFFF3F2E8);
-  static const Color titleColor = Color(0xFFB8AF64);
+  static const Color titleColor = Color(0xFF0E5D4E);
   static const Color subtitleColor = Color(0xFF565D6D);
-  static const Color primaryButtonColor = Color(0xFFD08A45);
+  static const Color primaryButtonColor = Color(0xFF9A5B1A);
   static const Color secondaryTextColor = Color(0xFF0E5D4E);
 
   @override
@@ -731,24 +797,33 @@ class WelcomeScreen extends StatelessWidget {
     return Scaffold(
       backgroundColor: backgroundColor,
       body: SafeArea(
-        child: Column(
-          children: [
-            const SizedBox(height: 60),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+          child: Column(
+            children: [
+              const SizedBox(height: 36),
 
-            const TupiMascot(),
-
-            const SizedBox(height: 20),
-
-            const Text(
-              'TupiLingo',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 42,
-                fontWeight: FontWeight.bold,
-                color: titleColor,
-                height: 1,
+              Semantics(
+                label: 'Mascote do TupiLingo',
+                image: true,
+                child: const TupiMascot(),
               ),
-            ),
+
+              const SizedBox(height: 20),
+
+              Semantics(
+                header: true,
+                child: const Text(
+                  'TupiLingo',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 42,
+                    fontWeight: FontWeight.bold,
+                    color: titleColor,
+                    height: 1,
+                  ),
+                ),
+              ),
 
             const SizedBox(height: 16),
 
@@ -768,7 +843,7 @@ class WelcomeScreen extends StatelessWidget {
 
             const SizedBox(height: 24),
 
-            const Spacer(),
+            const SizedBox(height: 32),
 
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 24),
@@ -838,6 +913,7 @@ class WelcomeScreen extends StatelessWidget {
 
             const SizedBox(height: 40),
           ],
+        ),
         ),
       ),
     );

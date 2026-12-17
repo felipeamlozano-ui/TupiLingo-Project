@@ -44,15 +44,17 @@ def get_store_catalog(request):
     if err:
         return err
 
-    # Coleta cosméticos já desbloqueados
-    user_cosmetics = UserCosmetic.objects.filter(user=user)
-    unlocked_ids = set(user_cosmetics.values_list('item_id', flat=True))
+    # Coleta cosméticos já desbloqueados e equipados em uma única query
+    user_cosmetics = list(UserCosmetic.objects.filter(user=user).values('item_id', 'item_type', 'is_equipped'))
+    unlocked_ids = {uc['item_id'] for uc in user_cosmetics}
     unlocked_ids.update(DEFAULT_UNLOCKED_ITEMS.keys())
 
     # Identifica itens atualmente equipados
-    equipped_map = {}
-    for uc in user_cosmetics.filter(is_equipped=True):
-        equipped_map[uc.item_type] = uc.item_id
+    equipped_map = {
+        uc['item_type']: uc['item_id']
+        for uc in user_cosmetics
+        if uc['is_equipped']
+    }
 
     # Se não houver nada equipado em alguma categoria, aplica o padrão
     if 'theme' not in equipped_map:

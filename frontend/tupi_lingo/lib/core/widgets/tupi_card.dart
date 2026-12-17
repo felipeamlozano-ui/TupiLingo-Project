@@ -9,6 +9,7 @@ class TupiCard extends StatelessWidget {
   final Color? borderColor;
   final double borderRadius;
   final double elevation;
+  final String? semanticLabel;
 
   const TupiCard({
     super.key,
@@ -20,6 +21,7 @@ class TupiCard extends StatelessWidget {
     this.borderColor,
     this.borderRadius = 16.0,
     this.elevation = 0.0,
+    this.semanticLabel,
   });
 
   @override
@@ -49,10 +51,20 @@ class TupiCard extends StatelessWidget {
     );
 
     if (onTap != null) {
-      return InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(borderRadius),
-        child: content,
+      return Semantics(
+        button: true,
+        label: semanticLabel,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48, minWidth: 48),
+          child: Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              onTap: onTap,
+              borderRadius: BorderRadius.circular(borderRadius),
+              child: content,
+            ),
+          ),
+        ),
       );
     }
     return content;

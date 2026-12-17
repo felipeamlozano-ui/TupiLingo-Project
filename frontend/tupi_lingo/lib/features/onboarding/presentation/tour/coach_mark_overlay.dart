@@ -135,11 +135,14 @@ class CoachMarkOverlay {
                                         hide();
                                         onSkip();
                                       },
-                                      child: const Text(
+                                      child: Text(
                                         'Pular tour',
                                         style: TextStyle(
                                           fontSize: 12,
-                                          color: Colors.grey,
+                                          fontWeight: FontWeight.w600,
+                                          color: Theme.of(context).brightness == Brightness.dark
+                                              ? const Color(0xFFD1D5DB)
+                                              : const Color(0xFF4B5563),
                                         ),
                                       ),
                                     ),
@@ -151,7 +154,7 @@ class CoachMarkOverlay {
                                         onNext();
                                       },
                                       style: ElevatedButton.styleFrom(
-                                        backgroundColor: const Color(0xFFD08A45),
+                                        backgroundColor: const Color(0xFF9A5B1A),
                                         foregroundColor: Colors.white,
                                         padding: const EdgeInsets.symmetric(
                                           horizontal: 14,

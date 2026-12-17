@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:tupi_lingo/core/network/api_cache_manager.dart';
+import 'package:tupi_lingo/core/security/secure_vault.dart';
 
 /// Gerenciador de sessão JWT resiliente para Web e Mobile.
 ///
@@ -22,9 +23,19 @@ class SessionManager {
   Future<void> saveSession(Session session) async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_keyAccessToken, session.accessToken);
-      if (session.refreshToken != null && session.refreshToken!.isNotEmpty) {
-        await prefs.setString(_keyRefreshToken, session.refreshToken!);
+      if (!kIsWeb) {
+        await SecureVault.writeSecret(SecureVault.keyAccessToken, session.accessToken);
+        if (session.refreshToken != null && session.refreshToken!.isNotEmpty) {
+          await SecureVault.writeSecret(SecureVault.keyRefreshToken, session.refreshToken!);
+        }
+        // Remove chaves legadas do SharedPreferences em plataformas nativas
+        await prefs.remove(_keyAccessToken);
+        await prefs.remove(_keyRefreshToken);
+      } else {
+        await prefs.setString(_keyAccessToken, session.accessToken);
+        if (session.refreshToken != null && session.refreshToken!.isNotEmpty) {
+          await prefs.setString(_keyRefreshToken, session.refreshToken!);
+        }
       }
       if (session.expiresAt != null) {
         await prefs.setInt(_keyExpiresAt, session.expiresAt!);
@@ -42,6 +53,10 @@ class SessionManager {
   Future<void> clearSession() async {
     try {
       final prefs = await SharedPreferences.getInstance();
+      if (!kIsWeb) {
+        await SecureVault.deleteSecret(SecureVault.keyAccessToken);
+        await SecureVault.deleteSecret(SecureVault.keyRefreshToken);
+      }
       await prefs.remove(_keyAccessToken);
       await prefs.remove(_keyRefreshToken);
       await prefs.remove(_keyExpiresAt);
@@ -58,6 +73,9 @@ class SessionManager {
   /// Retorna o refresh token em cache local, se existir.
   Future<String?> getCachedRefreshToken() async {
     try {
+      if (!kIsWeb) {
+        return await SecureVault.readSecret(SecureVault.keyRefreshToken);
+      }
       final prefs = await SharedPreferences.getInstance();
       return prefs.getString(_keyRefreshToken);
     } catch (_) {
@@ -68,6 +86,9 @@ class SessionManager {
   /// Retorna o access token em cache local, se existir.
   Future<String?> getCachedAccessToken() async {
     try {
+      if (!kIsWeb) {
+        return await SecureVault.readSecret(SecureVault.keyAccessToken);
+      }
       final prefs = await SharedPreferences.getInstance();
       return prefs.getString(_keyAccessToken);
     } catch (_) {

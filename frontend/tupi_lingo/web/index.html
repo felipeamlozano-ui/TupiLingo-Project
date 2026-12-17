@@ -5,7 +5,7 @@
 
   <meta charset="UTF-8">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="description" content="TupiLingo — Plataforma gamificada e interativa de salvaguarda e aprendizado da língua Tupi Antigo.">
   <meta name="theme-color" content="#D08A45">
 
@@ -67,15 +67,20 @@
     .splash-subtitle {
       margin-top: 6px;
       font-size: 13px;
-      color: #8E8474;
+      color: #4A4439;
     }
     @keyframes spin {
       to { transform: rotate(360deg); }
     }
+    @media (prefers-reduced-motion: reduce) {
+      .splash-spinner {
+        animation: none;
+      }
+    }
   </style>
 </head>
 <body>
-  <div id="splash-loading">
+  <div id="splash-loading" role="status" aria-live="polite">
     <div class="splash-spinner"></div>
     <div class="splash-title">TupiLingo</div>
     <div class="splash-subtitle">Iniciando compêndio gramatical...</div>
@@ -92,5 +97,15 @@
   </script>
 
   <script src="flutter_bootstrap.js" async></script>
+  <div vw class="enabled">
+    <div vw-access-button class="active"></div>
+    <div vw-plugin-wrapper>
+      <div class="vw-plugin-top-wrapper"></div>
+    </div>
+  </div>
+  <script src="https://vlibras.gov.br/app/vlibras-plugin.js"></script>
+  <script>
+    new window.VLibras.Widget('https://vlibras.gov.br/app');
+  </script>
 </body>
 </html>
