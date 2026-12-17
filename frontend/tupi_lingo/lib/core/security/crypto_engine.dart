@@ -272,6 +272,31 @@ class CryptoEngine {
     return bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
   }
 
+  /// Deriva chave via PBKDF2-HMAC-SHA256 (100.000 iterações) e assina o desafio
+  /// do Enclave com HMAC-SHA512, retornando hex lowercase.
+  Future<String> computeEnclaveProof({
+    required String passphrase,
+    required String userSub,
+    required String challengeNonce,
+    required int timestamp,
+  }) async {
+    final pbkdf2 = Pbkdf2(
+      macAlgorithm: Hmac.sha256(),
+      iterations: 100000,
+      bits: 256,
+    );
+    final derivedKey = await pbkdf2.deriveKey(
+      secretKey: SecretKey(utf8.encode(passphrase)),
+      nonce: utf8.encode('tupilingo-enclave-v2:$userSub'),
+    );
+    final hmacSha512 = Hmac.sha512();
+    final mac = await hmacSha512.calculateMac(
+      utf8.encode('$challengeNonce:$timestamp:$userSub'),
+      secretKey: derivedKey,
+    );
+    return mac.bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+  }
+
   List<int> _hexToBytes(String hex) {
     final bytes = <int>[];
     for (int i = 0; i < hex.length; i += 2) {

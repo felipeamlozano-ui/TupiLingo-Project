@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:tupi_lingo/core/platform/platform_web_bridge.dart';
 import 'package:tupi_lingo/core/network/api_cache_manager.dart';
+import 'package:tupi_lingo/core/security/developer_enclave_session.dart';
 import 'package:tupi_lingo/core/security/session_manager.dart';
 import 'package:tupi_lingo/core/network/api_client.dart'
     if (dart.library.io) 'package:tupi_lingo/core/network/pinned_http_client.dart'
@@ -201,6 +202,11 @@ class ApiClient {
       'Content-Type': 'application/json; charset=utf-8',
       'Authorization': 'Bearer $token',
     };
+
+    if (DeveloperEnclaveSession.instance.isUnlocked &&
+        DeveloperEnclaveSession.instance.sessionToken != null) {
+      headers['X-Dev-Session'] = DeveloperEnclaveSession.instance.sessionToken!;
+    }
 
     if (extraHeaders != null) {
       headers.addAll(extraHeaders);

@@ -13,13 +13,25 @@ from users.models import UserProfile
 logger = logging.getLogger(__name__)
 
 
+def is_email_verified(user_data: dict) -> bool:
+    """Verifica se o e-mail foi confirmado pelo provedor (nunca confia em user_metadata)."""
+    if not isinstance(user_data, dict):
+        return False
+    if user_data.get("email_verified") is True:
+        return True
+    if user_data.get("email_confirmed_at"):
+        return True
+    app_meta = user_data.get("app_metadata")
+    if isinstance(app_meta, dict) and app_meta.get("email_verified") is True:
+        return True
+    return False
+
+
 def extract_user_email(user_data: dict) -> str:
-    """Extrai o e-mail do payload do JWT ou metadados de forma abrangente."""
+    """Extrai o e-mail do payload do JWT ou app_metadata (nunca de user_metadata)."""
     if not user_data:
         return ""
     email = user_data.get("email") or ""
-    if not email and isinstance(user_data.get("user_metadata"), dict):
-        email = user_data["user_metadata"].get("email", "")
     if not email and isinstance(user_data.get("app_metadata"), dict):
         email = user_data["app_metadata"].get("email", "")
     return str(email).strip().lower()
@@ -50,9 +62,9 @@ def get_or_provision_user(request) -> tuple[UserProfile | None, JsonResponse | N
     if user:
         return user, None
 
-    # 2. Busca e reconciliação por e-mail
+    # 2. Busca e reconciliação por e-mail (apenas se e-mail verificado)
     email = extract_user_email(request.user_data)
-    if email and not email.endswith("@anon.tupilingo.internal"):
+    if email and not email.endswith("@anon.tupilingo.internal") and is_email_verified(request.user_data):
         existing = UserProfile.objects.select_related("variante_ativa").filter(email__iexact=email).first()
         if existing:
             logger.info(

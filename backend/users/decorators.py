@@ -63,34 +63,58 @@ def _get_jwks_signing_key(token: str):
     return signing_key
 
 
+def _get_supabase_http_session():
+    import requests
+    import threading
+    from http import cookiejar
+
+    class _NoCookiePolicy(cookiejar.DefaultCookiePolicy):
+        def set_ok(self, cookie, request):
+            return False
+        def return_ok(self, cookie, request):
+            return False
+
+    if not hasattr(_get_supabase_http_session, '_lock'):
+        _get_supabase_http_session._lock = threading.Lock()
+        _get_supabase_http_session._sess = None
+    if _get_supabase_http_session._sess is None:
+        with _get_supabase_http_session._lock:
+            if _get_supabase_http_session._sess is None:
+                sess = requests.Session()
+                sess.cookies.set_policy(_NoCookiePolicy())
+                _get_supabase_http_session._sess = sess
+    return _get_supabase_http_session._sess
+
+
 def _validate_with_supabase_api(token: str) -> dict | None:
     """Valida o token diretamente na API do Supabase caso a decodificação local falhe."""
     try:
         url = f"{supabase_url}/auth/v1/user"
-        req = Request(url)
-        req.add_header('Authorization', f'Bearer {token}')
+        headers = {'Authorization': f'Bearer {token}'}
         if supabase_service_key:
-            req.add_header('apikey', supabase_service_key)
-        
-        with urlopen(req, timeout=5) as response:
-            if response.status == 200:
-                data = json.loads(response.read().decode('utf-8'))
-                user_id = data.get('id')
-                if not user_id:
-                    return None
-                email = data.get('email', '')
-                app_metadata = data.get('app_metadata') if isinstance(data.get('app_metadata'), dict) else {}
-                if not email:
-                    email = app_metadata.get('email', '')
-                return {
-                    'sub': user_id,
-                    'email': email,
-                    'role': data.get('role', 'authenticated'),
-                    'aud': data.get('aud', 'authenticated'),
-                    'user_metadata': data.get('user_metadata', {}),
-                    'app_metadata': app_metadata,
-                    'exp': time.time() + 300,
-                }
+            headers['apikey'] = supabase_service_key
+
+        response = _get_supabase_http_session().get(url, headers=headers, timeout=3)
+        if response.status_code == 200:
+            data = response.json()
+            user_id = data.get('id')
+            if not user_id:
+                return None
+            email = data.get('email', '')
+            app_metadata = data.get('app_metadata') if isinstance(data.get('app_metadata'), dict) else {}
+            if not email:
+                email = app_metadata.get('email', '')
+            return {
+                'sub': user_id,
+                'email': email,
+                'email_confirmed_at': data.get('email_confirmed_at'),
+                'email_verified': data.get('email_verified'),
+                'role': data.get('role', 'authenticated'),
+                'aud': data.get('aud', 'authenticated'),
+                'user_metadata': data.get('user_metadata', {}),
+                'app_metadata': app_metadata,
+                'exp': time.time() + 300,
+            }
     except Exception as exc:
         logger.debug("Falha na validação remota de token pelo Supabase: %s", exc)
     return None
@@ -196,14 +220,38 @@ def supabase_auth_required(view_func):
 
 
 def is_request_admin(request) -> bool:
-    """Verifica se o usuário autenticado na requisição é administrador/staff (com cache de 60s)."""
+    """Verifica se o usuário autenticado é administrador/dono com pinning criptográfico (cache 60s)."""
+    import hashlib
+    import hmac
+    import os
+    from users.helpers import is_email_verified
+
+    user = getattr(request, 'user', None)
+    if user and getattr(user, 'is_authenticated', False) and getattr(user, 'is_superuser', False):
+        return True
+
     if not hasattr(request, 'user_data') or not request.user_data:
         return False
+    if not is_email_verified(request.user_data):
+        return False
+
+    sub = (request.user_data.get('sub') or '').strip()
     email = (request.user_data.get('email') or '').strip().lower()
     if not email:
         return False
 
-    cache_key = f"is_admin:{email}"
+    owner_uid = (getattr(settings, 'OWNER_SUPABASE_UID', None) or os.environ.get('OWNER_SUPABASE_UID', '')).strip()
+    if owner_uid and (not sub or not hmac.compare_digest(sub, owner_uid)):
+        return False
+
+    email_hash = hashlib.sha256(email.encode('utf-8')).hexdigest()
+    owner_email_sha256 = (
+        getattr(settings, 'OWNER_EMAIL_SHA256', None) or os.environ.get('OWNER_EMAIL_SHA256', '')
+    ).strip().lower()
+    if owner_email_sha256 and not hmac.compare_digest(email_hash, owner_email_sha256):
+        return False
+
+    cache_key = f"is_admin:{sub}:{email_hash}"
     cached = cache.get(cache_key)
     if cached is not None:
         return bool(cached)
@@ -225,7 +273,17 @@ def staff_required(view_func):
     @wraps(view_func)
     @supabase_auth_required
     def wrapper(request, *args, **kwargs):
+        import os
         if not is_request_admin(request):
             return JsonResponse({'error': 'Acesso restrito a administradores.'}, status=403)
+        enforce_enclave = str(
+            getattr(settings, 'ENFORCE_ADMIN_ENCLAVE', os.environ.get('ENFORCE_ADMIN_ENCLAVE', ''))
+        ).lower() == 'true'
+        if enforce_enclave:
+            from platform_telemetry.security import otp_service
+            dev_session = request.META.get('HTTP_X_DEV_SESSION') or request.headers.get('X-Dev-Session')
+            sub = (getattr(request, 'user_data', {}) or {}).get('sub')
+            if not dev_session or not otp_service.is_dev_session_valid(dev_session, expected_user_sub=sub):
+                return JsonResponse({'error': 'Sessão do Enclave obrigatória.'}, status=403)
         return view_func(request, *args, **kwargs)
     return wrapper

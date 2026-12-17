@@ -3,6 +3,7 @@ import hmac
 import math
 from django.conf import settings
 from django_ratelimit.decorators import ratelimit
+from users.decorators import supabase_auth_required, is_request_admin
 import logging
 import time
 from django.utils import timezone
@@ -225,7 +226,7 @@ def get_system_overview(request):
 @api_view(['POST'])
 @permission_classes([AllowAny])
 def request_dev_otp(request):
-    """Solicita código OTP restrito a felipe.a.m.lozano@gmail.com com validação de Master Passcode."""
+    """Endpoint legado de OTP por e-mail (desativado)."""
     from .security import otp_service
     email = request.data.get('email', '')
     passcode = request.data.get('passcode', '')
@@ -238,13 +239,58 @@ def request_dev_otp(request):
 
 
 @api_view(['POST'])
-@permission_classes([AllowAny])
-@ratelimit(key='ip', rate='30/m', block=True)
+@supabase_auth_required
+@ratelimit(key='ip', rate='10/m', block=True)
+def request_dev_challenge(request):
+    """Emite desafio criptográfico do Enclave para o dono autenticado."""
+    if not is_request_admin(request):
+        return Response({'success': False, 'error': 'Acesso restrito ao proprietário.'}, status=status.HTTP_403_FORBIDDEN)
+    from .security import otp_service
+    user_sub = (getattr(request, 'user_data', {}) or {}).get('sub', '')
+    client_ip = _get_client_ip(request)
+    nonce, ts, totp_required = otp_service.issue_dev_challenge(user_sub, client_ip)
+    return Response({
+        'success': True,
+        'challenge_nonce': nonce,
+        'timestamp': ts,
+        'totp_required': totp_required,
+    })
+
+
+@api_view(['POST'])
+@supabase_auth_required
+@ratelimit(key='ip', rate='10/m', block=True)
+def verify_dev_challenge(request):
+    """Valida desafio criptográfico (PBKDF2 + HMAC-SHA512 + TOTP) do Enclave."""
+    if not is_request_admin(request):
+        return Response({'success': False, 'error': 'Acesso restrito ao proprietário.'}, status=status.HTTP_403_FORBIDDEN)
+    from .security import otp_service
+    user_sub = (getattr(request, 'user_data', {}) or {}).get('sub', '')
+    challenge_nonce = request.data.get('challenge_nonce', '')
+    proof_hex = request.data.get('proof_hex', '')
+    totp_code = request.data.get('totp_code', '')
+    client_ip = _get_client_ip(request)
+    success, message, status_code, session_token = otp_service.verify_dev_challenge(
+        user_sub, challenge_nonce, proof_hex, client_ip, totp_code=totp_code
+    )
+    return Response({
+        'success': success,
+        'message': message,
+        'session_token': session_token,
+    }, status=status_code)
+
+
+@api_view(['POST'])
+@supabase_auth_required
+@ratelimit(key='ip', rate='10/m', block=True)
 def check_dev_session_status(request):
     """Verifica se o token de sessão do Enclave ainda é válido e retorna o tempo restante."""
+    if not is_request_admin(request):
+        return Response({'valid': False, 'error': 'Acesso restrito ao proprietário.'}, status=status.HTTP_403_FORBIDDEN)
     from .security import otp_service
     token = request.data.get('session_token', '')
-    is_valid, remaining = otp_service.check_dev_session(token)
+    user_sub = (getattr(request, 'user_data', {}) or {}).get('sub')
+    is_valid, remaining = otp_service.check_dev_session(token, expected_user_sub=user_sub)
     return Response({
         'valid': is_valid,
         'remaining_seconds': remaining,
@@ -252,10 +298,12 @@ def check_dev_session_status(request):
 
 
 @api_view(['POST'])
-@permission_classes([AllowAny])
-@ratelimit(key='ip', rate='30/m', block=True)
+@supabase_auth_required
+@ratelimit(key='ip', rate='10/m', block=True)
 def revoke_dev_session_view(request):
     """Revoga atômica a sessão do Enclave no Redis."""
+    if not is_request_admin(request):
+        return Response({'success': False, 'error': 'Acesso restrito ao proprietário.'}, status=status.HTTP_403_FORBIDDEN)
     from .security import otp_service
     token = request.data.get('session_token', '')
     otp_service.revoke_dev_session(token)

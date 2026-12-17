@@ -10,14 +10,21 @@ import time
 from django.conf import settings
 from django.core.cache import cache
 
+def _require_secret_key() -> str:
+    base_secret = getattr(settings, 'SECRET_KEY', '') or ''
+    if not base_secret:
+        raise RuntimeError("settings.SECRET_KEY não configurado.")
+    return base_secret
+
+
 def _get_store_signing_key() -> bytes:
     """Gera chave de assinatura derivada da SECRET_KEY do Django."""
-    base_secret = getattr(settings, 'SECRET_KEY', 'tupilingo_store_fallback_secret_key_2026')
+    base_secret = _require_secret_key()
     return hashlib.sha256(f"tupilingo_conchas_store_vault:{base_secret}".encode('utf-8')).digest()
 
 def _get_outbox_signing_key() -> bytes:
     """Gera chave de assinatura específica para itens do Outbox offline."""
-    base_secret = getattr(settings, 'SECRET_KEY', 'tupilingo_store_fallback_secret_key_2026')
+    base_secret = _require_secret_key()
     return hashlib.sha256(f"tupilingo_outbox_lesson_vault:{base_secret}".encode('utf-8')).digest()
 
 def sign_store_state(user_id: int | str, conchas: int, timestamp: int) -> str:

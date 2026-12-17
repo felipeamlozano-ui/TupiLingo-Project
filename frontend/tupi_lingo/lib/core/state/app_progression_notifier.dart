@@ -61,5 +61,17 @@ class AppProgressionNotifier extends ChangeNotifier {
     _hasPendingUpdates = false;
     _lastConchasGained = 0;
   }
+
+  /// Limpa o estado em memória ao encerrar sessão
+  void reset() {
+    _lastCompletedLessonId = 0;
+    _lastUnlockedLessonId = 0;
+    _totalXp = 0;
+    _streakDays = 0;
+    _conchas = 0;
+    _lastConchasGained = 0;
+    _hasPendingUpdates = false;
+    notifyListeners();
+  }
 }
 

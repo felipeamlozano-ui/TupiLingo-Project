@@ -20,6 +20,7 @@ class _StoreScreenState extends State<StoreScreen> with SingleTickerProviderStat
   bool _isLoading = true;
   String? _errorMessage;
   int _conchas = 0;
+  final Set<String> _pendingItemIds = {};
   List<StoreItem> _allItems = [];
   Map<String, String> _equippedItems = {};
 
@@ -47,9 +48,7 @@ class _StoreScreenState extends State<StoreScreen> with SingleTickerProviderStat
       if (mounted) {
         setState(() {
           _allItems = result.items;
-          if (result.conchas > 0 || widget.initialConchas == null) {
-            _conchas = result.conchas;
-          }
+          _conchas = result.conchas;
           _equippedItems = result.equippedItems;
           _isLoading = false;
         });
@@ -69,6 +68,7 @@ class _StoreScreenState extends State<StoreScreen> with SingleTickerProviderStat
 
   // Dispara a compra com Optimistic UI (< 16ms) e validação de saldo
   Future<void> _handlePurchase(StoreItem item) async {
+    if (_pendingItemIds.contains(item.id)) return;
     if (_conchas < item.price) {
       _showInsufficientFundsDialog(item);
       return;
@@ -76,6 +76,8 @@ class _StoreScreenState extends State<StoreScreen> with SingleTickerProviderStat
 
     final confirmed = await _showPurchaseConfirmationDialog(item);
     if (confirmed != true || !mounted) return;
+    _pendingItemIds.add(item.id);
+    try {
 
     // 1. Som de tap imediato (< 5ms)
     AudioManager.instance.playTap();
@@ -152,10 +154,32 @@ class _StoreScreenState extends State<StoreScreen> with SingleTickerProviderStat
         _conchas = result.newBalance;
       });
     }
+    if (result.success &&
+        item.type != CosmeticType.specialLesson &&
+        mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('${item.name} desbloqueado!'),
+          backgroundColor: const Color(0xFF0E5D4E),
+          behavior: SnackBarBehavior.floating,
+          action: SnackBarAction(
+            label: 'Equipar',
+            textColor: Colors.white,
+            onPressed: () => _handleEquip(item),
+          ),
+        ),
+      );
+    }
+    } finally {
+      _pendingItemIds.remove(item.id);
+    }
   }
 
   // Equipa cosmético instantaneamente (Optimistic UI < 16ms)
   Future<void> _handleEquip(StoreItem item) async {
+    if (_pendingItemIds.contains(item.id)) return;
+    _pendingItemIds.add(item.id);
+    try {
     // 1. Som de tap imediato (< 5ms)
     AudioManager.instance.playTap();
 
@@ -205,6 +229,74 @@ class _StoreScreenState extends State<StoreScreen> with SingleTickerProviderStat
         ),
       );
     }
+    } finally {
+      _pendingItemIds.remove(item.id);
+    }
+  }
+
+  void _showSpecialLessonModal(BuildContext context, StoreItem item) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppTheme.surface(context),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(24, 20, 24, 32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                ExcludeSemantics(
+                  child: Text(item.icon, style: const TextStyle(fontSize: 32)),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    item.name,
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                      color: AppTheme.textPrimary(context),
+                    ),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Fechar',
+                  icon: const Icon(Icons.close_rounded),
+                  onPressed: () => Navigator.pop(ctx),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Text(
+              item.description,
+              style: TextStyle(
+                fontSize: 14,
+                height: 1.5,
+                color: AppTheme.textSecondary(context),
+              ),
+            ),
+            const SizedBox(height: 20),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(ctx),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF0E5D4E),
+                foregroundColor: Colors.white,
+                minimumSize: const Size(48, 48),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+              child: const Text('Concluir leitura'),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   // Exibe diálogo com o custo em conchas e o saldo restante antes de finalizar a troca
@@ -416,6 +508,7 @@ class _StoreScreenState extends State<StoreScreen> with SingleTickerProviderStat
           elevation: 0,
           titleSpacing: 0,
           leading: IconButton(
+            tooltip: 'Voltar',
             icon: const Icon(Icons.arrow_back_ios_new_rounded),
             onPressed: () {
               ScaffoldMessenger.of(context).clearSnackBars();
@@ -451,7 +544,10 @@ class _StoreScreenState extends State<StoreScreen> with SingleTickerProviderStat
         ),
         actions: [
           // Conchas badge no topo direito da AppBar
-          Container(
+          Semantics(
+            label: 'Saldo atual: $_conchas conchas',
+            readOnly: true,
+            child: Container(
             margin: const EdgeInsets.only(right: 10, top: 8, bottom: 8),
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
             decoration: BoxDecoration(
@@ -488,10 +584,11 @@ class _StoreScreenState extends State<StoreScreen> with SingleTickerProviderStat
               ],
             ),
           ),
+          ),
         ],
         bottom: TabBar(
           controller: _tabController,
-          labelColor: isDark ? const Color(0xFFE69A56) : const Color(0xFFD08A45),
+          labelColor: isDark ? const Color(0xFFE69A56) : const Color(0xFF9A5714),
           unselectedLabelColor: AppTheme.textSecondary(context),
           indicatorColor: isDark ? const Color(0xFFE69A56) : const Color(0xFFD08A45),
           indicatorWeight: 3,
@@ -790,15 +887,19 @@ class _StoreScreenState extends State<StoreScreen> with SingleTickerProviderStat
                       else
                         Row(
                           mainAxisSize: MainAxisSize.min,
-                          children: const [
-                            Icon(Icons.check_circle, size: 16, color: Color(0xFF1EC9A5)),
-                            SizedBox(width: 4),
+                          children: [
+                            Icon(
+                              Icons.check_circle,
+                              size: 16,
+                              color: isDark ? const Color(0xFF1EC9A5) : const Color(0xFF0E7C66),
+                            ),
+                            const SizedBox(width: 4),
                             Text(
                               'Desbloqueado',
                               style: TextStyle(
                                 fontSize: 12,
                                 fontWeight: FontWeight.bold,
-                                color: Color(0xFF1EC9A5),
+                                color: isDark ? const Color(0xFF1EC9A5) : const Color(0xFF0E7C66),
                               ),
                             ),
                           ],
@@ -807,15 +908,18 @@ class _StoreScreenState extends State<StoreScreen> with SingleTickerProviderStat
                       // Button
                       if (!item.isUnlocked)
                         ElevatedButton(
-                          onPressed: () => _handlePurchase(item),
+                          onPressed: _pendingItemIds.contains(item.id)
+                              ? null
+                              : () => _handlePurchase(item),
                           style: ElevatedButton.styleFrom(
                             backgroundColor: canAfford
-                                ? const Color(0xFFD08A45)
+                                ? const Color(0xFF9A5714)
                                 : (isDark ? const Color(0xFF263833) : const Color(0xFFE2DFD4)),
-                            foregroundColor: canAfford ? Colors.white : Colors.grey,
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                            minimumSize: Size.zero,
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            foregroundColor: canAfford
+                                ? Colors.white
+                                : (isDark ? Colors.white70 : const Color(0xFF4B5563)),
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                            minimumSize: const Size(48, 48),
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                           ),
                           child: const Text('Desbloquear', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
@@ -825,41 +929,35 @@ class _StoreScreenState extends State<StoreScreen> with SingleTickerProviderStat
                             ? OutlinedButton(
                                 onPressed: null,
                                 style: OutlinedButton.styleFrom(
-                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                                  minimumSize: Size.zero,
-                                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                                  minimumSize: const Size(48, 48),
                                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                                 ),
                                 child: const Text('Equipado', style: TextStyle(fontSize: 12)),
                               )
                             : OutlinedButton(
-                                onPressed: () => _handleEquip(item),
+                                onPressed: _pendingItemIds.contains(item.id)
+                                    ? null
+                                    : () => _handleEquip(item),
                                 style: OutlinedButton.styleFrom(
-                                  side: const BorderSide(color: Color(0xFFD08A45)),
-                                  foregroundColor: const Color(0xFFD08A45),
-                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                                  minimumSize: Size.zero,
-                                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                  side: BorderSide(
+                                    color: isDark ? const Color(0xFFE69A56) : const Color(0xFF9A5714),
+                                  ),
+                                  foregroundColor: isDark ? const Color(0xFFE69A56) : const Color(0xFF9A5714),
+                                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                                  minimumSize: const Size(48, 48),
                                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                                 ),
                                 child: const Text('Equipar', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
                               )
                       else
                         ElevatedButton(
-                          onPressed: () {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text('Acessando lição sagrada: ${item.name}'),
-                                backgroundColor: const Color(0xFF0E5D4E),
-                              ),
-                            );
-                          },
+                          onPressed: () => _showSpecialLessonModal(context, item),
                           style: ElevatedButton.styleFrom(
                             backgroundColor: const Color(0xFF0E5D4E),
                             foregroundColor: Colors.white,
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                            minimumSize: Size.zero,
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                            minimumSize: const Size(48, 48),
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                           ),
                           child: const Text('Acessar', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),

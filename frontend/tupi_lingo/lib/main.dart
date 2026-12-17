@@ -26,8 +26,10 @@ import 'package:tupi_lingo/features/settings/data/settings_service.dart';
 import 'package:tupi_lingo/core/audio/audio_manager.dart';
 import 'package:tupi_lingo/core/network/api_cache_manager.dart';
 import 'package:tupi_lingo/features/dashboard/data/repositories/dashboard_repository_impl.dart';
+import 'package:tupi_lingo/core/security/developer_enclave_session.dart';
 import 'package:tupi_lingo/core/security/session_manager.dart';
 import 'package:tupi_lingo/core/security/security_guard.dart';
+import 'package:tupi_lingo/core/state/app_progression_notifier.dart';
 import 'package:tupi_lingo/features/onboarding/presentation/intro_flow_screen.dart';
 
 Future<void> main() async {
@@ -130,6 +132,8 @@ API_URL=${const String.fromEnvironment('API_URL')}
       unawaited(ApiCacheManager.instance.clearAll());
       DashboardRepositoryImpl.invalidateCache();
       StoreService.instance.clearUserCache();
+      AppProgressionNotifier.instance.reset();
+      unawaited(DeveloperEnclaveSession.instance.lock());
       unawaited(ThemeNotifier.instance.reloadForUser());
     } else if (data.event == AuthChangeEvent.signedIn ||
         data.event == AuthChangeEvent.userUpdated) {

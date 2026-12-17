@@ -120,8 +120,14 @@ class _ProgressDashboardScreenState extends State<ProgressDashboardScreen> {
                           const SizedBox(height: 20),
 
                           // Gráfico de Barras 3D (RepaintBoundary para fluidez máxima)
-                          RepaintBoundary(
-                            child: Progress3DBarChart(weeklyActivity: _stats!.weeklyActivity),
+                          Semantics(
+                            label:
+                                'Gráfico de atividade semanal: ${_stats!.weeklyActivity.length} dias registrados',
+                            readOnly: true,
+                            excludeSemantics: true,
+                            child: RepaintBoundary(
+                              child: Progress3DBarChart(weeklyActivity: _stats!.weeklyActivity),
+                            ),
                           ),
                           const SizedBox(height: 20),
 

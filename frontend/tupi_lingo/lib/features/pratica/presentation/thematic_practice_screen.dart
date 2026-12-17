@@ -449,7 +449,11 @@ class _ThematicPracticeScreenState extends State<ThematicPracticeScreen> with Si
                       const SizedBox(width: 8),
                       Text(
                         '+$_accumulatedXp XP',
-                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFFD08A45)),
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                          color: AppTheme.isDark(context) ? const Color(0xFFE69A56) : const Color(0xFF9A5714),
+                        ),
                       ),
                       const SizedBox(width: 8),
                       Text(
@@ -491,14 +495,22 @@ class _ThematicPracticeScreenState extends State<ThematicPracticeScreen> with Si
                     ),
                   ),
                 ),
-                child: const Row(
+                child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Icon(Icons.cloud_off_rounded, size: 15, color: Color(0xFFD08A45)),
-                    SizedBox(width: 8),
+                    Icon(
+                      Icons.cloud_off_rounded,
+                      size: 15,
+                      color: AppTheme.isDark(context) ? const Color(0xFFE69A56) : const Color(0xFF9A5714),
+                    ),
+                    const SizedBox(width: 8),
                     Text(
                       'Modo Aldeia Offline — Resposta guardada na fila local',
-                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFFD08A45)),
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                        color: AppTheme.isDark(context) ? const Color(0xFFE69A56) : const Color(0xFF9A5714),
+                      ),
                     ),
                   ],
                 ),
@@ -526,7 +538,11 @@ class _ThematicPracticeScreenState extends State<ThematicPracticeScreen> with Si
                             ),
                             child: Text(
                               _getTipoLabel(tipo),
-                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFFD08A45)),
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.bold,
+                                color: AppTheme.isDark(context) ? const Color(0xFFE69A56) : const Color(0xFF9A5714),
+                              ),
                             ),
                           ),
                           if (_srsTerms.isNotEmpty)

@@ -21,7 +21,9 @@ class IsAdminOrDevSession(BasePermission):
 
         # 3. Token de sessão ativo do Developer Enclave
         dev_session = request.META.get('HTTP_X_DEV_SESSION') or request.headers.get('X-Dev-Session')
-        if dev_session and otp_service.is_dev_session_valid(dev_session):
+        user_data = getattr(request, 'user_data', None)
+        expected_sub = user_data.get('sub') if isinstance(user_data, dict) else None
+        if dev_session and otp_service.is_dev_session_valid(dev_session, expected_user_sub=expected_sub):
             return True
 
         return False

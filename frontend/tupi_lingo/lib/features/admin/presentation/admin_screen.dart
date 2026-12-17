@@ -7,7 +7,9 @@ import 'exercicios_admin.dart';
 import 'platform_suite/platform_suite_shell.dart';
 import '../../../../core/config/app_config.dart';
 import '../../../../core/network/api_client.dart';
+import '../../../../core/security/developer_enclave_session.dart';
 import '../../../../core/theme/app_theme.dart';
+import 'platform_suite/developer_console/widgets/security_gate_dialog.dart';
 
 class AdminScreen extends StatefulWidget {
   const AdminScreen({super.key});
@@ -26,7 +28,11 @@ class _AdminScreenState extends State<AdminScreen> with SingleTickerProviderStat
   void initState() {
     super.initState();
     _tabController = TabController(length: 3, vsync: this);
-    _loadAdminData();
+    if (DeveloperEnclaveSession.instance.isUnlocked) {
+      _loadAdminData();
+    } else {
+      _isLoading = false;
+    }
   }
 
   @override
@@ -65,11 +71,11 @@ class _AdminScreenState extends State<AdminScreen> with SingleTickerProviderStat
               : 'Falha ao carregar dados administrativos (Status ${res.statusCode})';
         });
       }
-    } catch (e) {
+    } catch (_) {
       if (mounted) {
         setState(() {
           _isLoading = false;
-          _errorMessage = 'Erro ao conectar com o servidor: $e';
+          _errorMessage = 'Erro ao conectar com o servidor. Tente novamente.';
         });
       }
     }
@@ -134,7 +140,54 @@ class _AdminScreenState extends State<AdminScreen> with SingleTickerProviderStat
           ],
         ),
       ),
-      body: _isLoading
+      body: !DeveloperEnclaveSession.instance.isUnlocked
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(Icons.security_rounded, color: accentColor, size: 56),
+                    const SizedBox(height: 16),
+                    Text(
+                      'Enclave Bloqueado',
+                      style: TextStyle(
+                        color: AppTheme.textPrimary(context),
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      'Desbloqueie a sessão do Enclave para acessar o gerenciador administrativo.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: AppTheme.textSecondary(context)),
+                    ),
+                    const SizedBox(height: 20),
+                    ElevatedButton.icon(
+                      onPressed: () {
+                        SecurityGateDialog.show(
+                          context,
+                          onAuthorized: () {
+                            if (mounted) {
+                              setState(() {});
+                              _loadAdminData();
+                            }
+                          },
+                        );
+                      },
+                      icon: const Icon(Icons.lock_open_rounded),
+                      label: const Text('Desbloquear Enclave'),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: accentColor,
+                        foregroundColor: Colors.white,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          : _isLoading
           ? const Center(child: CircularProgressIndicator(color: Color(0xFF0E5D4E)))
           : _errorMessage != null
               ? Center(

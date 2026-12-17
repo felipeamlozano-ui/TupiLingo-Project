@@ -29,17 +29,23 @@ class ProgressService:
         from django.core.cache import cache
         from app.ai.ping_race import get_redis_client
         r = get_redis_client()
-        keys_to_delete = []
+        variante_ids = cache.get("variante_tupi_ids")
+        if variante_ids is None:
+            variante_ids = list(VarianteTupi.objects.values_list("id", flat=True))
+            cache.set("variante_tupi_ids", variante_ids, timeout=300)
+
+        keys_set = set()
         if variante_id:
-            keys_to_delete.extend([f"user_trail_{user_id}_{variante_id}", f"mapa_regioes_{user_id}_{variante_id}"])
-        for vid in range(1, 10):
-            keys_to_delete.extend([f"user_trail_{user_id}_{vid}", f"mapa_regioes_{user_id}_{vid}"])
-        
-        for k in keys_to_delete:
-            cache.delete(k)
+            keys_set.update([f"user_trail_{user_id}_{variante_id}", f"mapa_regioes_{user_id}_{variante_id}"])
+        for vid in variante_ids:
+            keys_set.update([f"user_trail_{user_id}_{vid}", f"mapa_regioes_{user_id}_{vid}"])
+
+        keys_to_delete = list(keys_set)
+        if keys_to_delete:
+            cache.delete_many(keys_to_delete)
             if r:
                 try:
-                    r.delete(k)
+                    r.delete(*keys_to_delete)
                 except Exception:
                     pass
 
@@ -174,18 +180,31 @@ class ProgressService:
                 else:
                     canonical_status_map[licao.id] = "bloqueada"
 
-        # Auto-reconciliação atômica no banco de dados para lições que ficaram para trás
+        # Auto-reconciliação atômica em batch no banco de dados para lições que ficaram para trás
         if lessons_to_reconcile:
             try:
-                for lic in lessons_to_reconcile:
-                    UserLesson.objects.update_or_create(
+                now = timezone.now()
+                with transaction.atomic():
+                    UserLesson.objects.bulk_create(
+                        [
+                            UserLesson(
+                                usuario=user,
+                                licao=lic,
+                                status="concluida",
+                                completion_percentage=100.0,
+                                concluida_em=now,
+                            )
+                            for lic in lessons_to_reconcile
+                        ],
+                        ignore_conflicts=True,
+                    )
+                    UserLesson.objects.filter(
                         usuario=user,
-                        licao=lic,
-                        defaults={
-                            "status": "concluida",
-                            "completion_percentage": 100.0,
-                            "concluida_em": timezone.now(),
-                        },
+                        licao__in=lessons_to_reconcile,
+                    ).update(
+                        status="concluida",
+                        completion_percentage=100.0,
+                        concluida_em=now,
                     )
             except Exception as e:
                 logger.warning("Falha na auto-reconciliação de UserLessons: %s", e)
@@ -452,21 +471,11 @@ class ProgressService:
                 "status": 409
             }
 
-        # Atualiza Conchas do usuário atomicamente (XP é creditado via StreakService)
+        # Atualiza XP e Conchas do usuário atomicamente sem incrementar streak
         UserProfile.objects.filter(pk=locked_user.pk).update(
+            xp_total=F("xp_total") + recompensa_xp,
             conchas=F("conchas") + recompensa_conchas,
             updated_at=timezone.now(),
-        )
-
-        # Registra no log de atividade diária e credita o XP da recompensa
-        from users.services.streak_service import StreakService
-        StreakService.register_study_activity(
-            user=locked_user,
-            xp_ganho=recompensa_xp,
-            tempo_segundos=30,
-            is_lesson_completed=False,
-            exercicios_respondidos=0,
-            exercicios_corretos=0
         )
         locked_user.refresh_from_db(fields=["xp_total", "conchas"])
         user.xp_total = locked_user.xp_total

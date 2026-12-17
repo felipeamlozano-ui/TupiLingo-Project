@@ -3,8 +3,10 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:tupi_lingo/core/network/api_cache_manager.dart';
 import 'package:tupi_lingo/core/network/api_client.dart';
 import 'package:tupi_lingo/core/security/crypto_engine.dart';
+import 'package:tupi_lingo/core/state/app_progression_notifier.dart';
 
 /// Item da fila de saída (Outbox Pattern) representando uma lição concluída offline.
 class LessonOutboxItem {
@@ -71,7 +73,7 @@ class LessonOutboxService {
   LessonOutboxService._();
   static final LessonOutboxService instance = LessonOutboxService._();
 
-  static const String _storageKeyEncryptedQueue = 'tupilingo_lesson_outbox_queue_v1';
+  static const String _storageKeyPrefix = 'tupilingo_lesson_outbox_queue_v1';
   bool _isSyncing = false;
 
   final ValueNotifier<int> pendingCountNotifier = ValueNotifier<int>(0);
@@ -86,11 +88,14 @@ class LessonOutboxService {
     return 'guest_user';
   }
 
+  String _scopedStorageKey() => '${_storageKeyPrefix}_${_currentUserId()}';
+
   /// Recupera itens pendentes decifrando o armazenamento local
   Future<List<LessonOutboxItem>> getPendingItems() async {
     try {
+      final currentUserId = _currentUserId();
       final prefs = await SharedPreferences.getInstance();
-      final encryptedPayload = prefs.getString(_storageKeyEncryptedQueue);
+      final encryptedPayload = prefs.getString(_scopedStorageKey());
       if (encryptedPayload == null || encryptedPayload.isEmpty) {
         pendingCountNotifier.value = 0;
         return [];
@@ -106,12 +111,15 @@ class LessonOutboxService {
       if (decoded is List) {
         final list = decoded
             .map((e) => LessonOutboxItem.fromJson(e as Map<String, dynamic>))
+            .where((item) => item.userId == currentUserId)
             .toList();
         pendingCountNotifier.value = list.length;
         return list;
       }
     } catch (e) {
-      debugPrint('[LessonOutboxService] Erro ao recuperar itens pendentes: $e');
+      if (kDebugMode) {
+        debugPrint('[LessonOutboxService] Erro ao recuperar itens pendentes: $e');
+      }
     }
     return [];
   }
@@ -120,18 +128,21 @@ class LessonOutboxService {
   Future<void> _savePendingItems(List<LessonOutboxItem> items) async {
     try {
       final prefs = await SharedPreferences.getInstance();
+      final key = _scopedStorageKey();
       if (items.isEmpty) {
-        await prefs.remove(_storageKeyEncryptedQueue);
+        await prefs.remove(key);
         pendingCountNotifier.value = 0;
         return;
       }
 
       final jsonStr = jsonEncode(items.map((e) => e.toJson()).toList());
       final encryptedPayload = await CryptoEngine.instance.encryptAesGcm(jsonStr);
-      await prefs.setString(_storageKeyEncryptedQueue, encryptedPayload);
+      await prefs.setString(key, encryptedPayload);
       pendingCountNotifier.value = items.length;
     } catch (e) {
-      debugPrint('[LessonOutboxService] Erro ao gravar itens cifrados: $e');
+      if (kDebugMode) {
+        debugPrint('[LessonOutboxService] Erro ao gravar itens cifrados: $e');
+      }
     }
   }
 
@@ -175,7 +186,9 @@ class LessonOutboxService {
     currentQueue.add(item);
     await _savePendingItems(currentQueue);
 
-    debugPrint('[LessonOutboxService] Lição $licaoId enfileirada no Outbox com sucesso (Total pendente: ${currentQueue.length})');
+    if (kDebugMode) {
+      debugPrint('[LessonOutboxService] Lição $licaoId enfileirada no Outbox com sucesso (Total pendente: ${currentQueue.length})');
+    }
 
     // Tenta sincronizar silenciosamente em background caso a rede volte
     syncPendingLessons();
@@ -189,19 +202,26 @@ class LessonOutboxService {
     _isSyncing = true;
 
     try {
+      final currentUserId = _currentUserId();
       final pendingItems = await getPendingItems();
       if (pendingItems.isEmpty) {
         _isSyncing = false;
         return;
       }
 
-      debugPrint('[LessonOutboxService] Iniciando sincronização de ${pendingItems.length} lições pendentes...');
+      if (kDebugMode) {
+        debugPrint('[LessonOutboxService] Iniciando sincronização de ${pendingItems.length} lições pendentes...');
+      }
 
       final remainingItems = <LessonOutboxItem>[];
+      bool syncedAny = false;
 
       for (final item in pendingItems) {
+        if (item.userId != currentUserId) {
+          continue;
+        }
         try {
-          final url = '$_baseUrl/api/v1/trilha/licoes/${item.licaoId}/concluir/';
+          final url = '$_baseUrl/api/v1/trilha/licao/${item.licaoId}/concluir/';
           final payload = {
             'acertos': item.acertos,
             'tempo_segundos': item.tempoSegundos,
@@ -218,25 +238,38 @@ class LessonOutboxService {
           );
 
           if (response.statusCode >= 200 && response.statusCode < 300) {
-            debugPrint('[LessonOutboxService] Lição ${item.licaoId} sincronizada com sucesso.');
+            if (kDebugMode) {
+              debugPrint('[LessonOutboxService] Lição ${item.licaoId} sincronizada com sucesso.');
+            }
+            syncedAny = true;
             // Removido da fila
             continue;
           } else if (response.statusCode == 409 || response.statusCode == 403) {
             // Lição já concluída anteriormente ou conflito de concorrência — seguro descartar
-            debugPrint('[LessonOutboxService] Lição ${item.licaoId} já constava concluída no servidor (${response.statusCode}). Descartando do outbox.');
+            if (kDebugMode) {
+              debugPrint('[LessonOutboxService] Lição ${item.licaoId} já constava concluída no servidor (${response.statusCode}). Descartando do outbox.');
+            }
             continue;
           } else {
             // Erro de validação temporário ou servidor indisponível — mantém na fila
-            debugPrint('[LessonOutboxService] Falha temporária no servidor para lição ${item.licaoId}: ${response.statusCode}');
+            if (kDebugMode) {
+              debugPrint('[LessonOutboxService] Falha temporária no servidor para lição ${item.licaoId}: ${response.statusCode}');
+            }
             remainingItems.add(item);
           }
         } catch (e) {
-          debugPrint('[LessonOutboxService] Conexão falhou ao sincronizar lição ${item.licaoId}: $e');
+          if (kDebugMode) {
+            debugPrint('[LessonOutboxService] Conexão falhou ao sincronizar lição ${item.licaoId}: $e');
+          }
           remainingItems.add(item);
         }
       }
 
       await _savePendingItems(remainingItems);
+      if (syncedAny) {
+        await ApiCacheManager.instance.clearAll();
+        AppProgressionNotifier.instance.notifyProgressionChanged();
+      }
     } finally {
       _isSyncing = false;
     }

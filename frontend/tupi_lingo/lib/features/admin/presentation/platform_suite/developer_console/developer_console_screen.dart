@@ -34,7 +34,6 @@ class _DeveloperConsoleScreenState extends ConsumerState<DeveloperConsoleScreen>
   // Enclave Security Gate — Preservado globalmente por 30 minutos
   bool get _isUnlocked => DeveloperEnclaveSession.instance.isUnlocked;
   String? get _sessionToken => DeveloperEnclaveSession.instance.sessionToken;
-  static const String _authorizedEmail = 'felipe.a.m.lozano@gmail.com';
 
   // Configura as 6 abas de monitoramento e escuta eventos de segurança e novas linhas de log emitidas.
   @override
@@ -121,7 +120,6 @@ class _DeveloperConsoleScreenState extends ConsumerState<DeveloperConsoleScreen>
   Future<void> _openSecurityGate({required VoidCallback onAuthorized}) async {
     await SecurityGateDialog.show(
       context,
-      authorizedEmail: _authorizedEmail,
       onAuthorized: onAuthorized,
     );
   }
@@ -149,7 +147,7 @@ class _DeveloperConsoleScreenState extends ConsumerState<DeveloperConsoleScreen>
     ref.read(featureFlagNotifierProvider.notifier).setOverride(key, newEnabled);
 
     // 2. Grava evento no AppLogger cifrado
-    AppLogger.sec('FEATURE_FLAG', 'Flag $key alterada para $newEnabled por $_authorizedEmail');
+    AppLogger.sec('FEATURE_FLAG', 'Flag $key alterada para $newEnabled pelo proprietário');
 
     // 3. Notifica backend
     try {

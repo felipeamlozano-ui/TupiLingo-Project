@@ -65,9 +65,9 @@ def _get_ip_hash(ip_address: str) -> str:
 
 def request_otp(email: str, client_ip: str, passcode: str = "") -> Tuple[bool, str, int, Optional[str]]:
     """
-    Gera e envia código OTP de 6 dígitos restrito a felipe.a.m.lozano@gmail.com com validação de Master Passcode.
-    Retorna: (sucesso: bool, mensagem: str, status_code: int, dev_code: Optional[str])
+    Método OTP por e-mail desativado. Use o desafio criptográfico do Enclave.
     """
+    return False, "Método OTP por e-mail desativado. Use o desafio criptográfico do Enclave.", 410, None
     import os
     email = (email or "").strip().lower()
     expected_passcode = getattr(settings, 'DEV_MASTER_PASSCODE', None) or os.environ.get('DEV_MASTER_PASSCODE', '')
@@ -126,7 +126,7 @@ def request_otp(email: str, client_ip: str, passcode: str = "") -> Tuple[bool, s
         _memory_store[f"cooldown:{email}"] = now + COOLDOWN_SECONDS
         _memory_store[f"expires:{email}"] = now + OTP_TTL_SECONDS
 
-    # 5. Envio do email para felipe.a.m.lozano@gmail.com via rota Supabase GoTrue
+    # 5. Envio de OTP por e-mail desativado (Enclave v2 usa Challenge-Response + TOTP)
     supabase_sent = _send_supabase_otp(email)
     smtp_sent = False
 
@@ -253,9 +253,9 @@ def _verify_supabase_otp(email: str, code: str) -> bool:
 
 def verify_otp(email: str, code: str, client_ip: str) -> Tuple[bool, str, int, Optional[str]]:
     """
-    Valida código OTP com limite estrito de 5 falhas, destruição imediata e rate limiting.
-    Retorna: (sucesso: bool, mensagem: str, status_code: int, session_token: Optional[str])
+    Método OTP por e-mail desativado. Use o desafio criptográfico do Enclave.
     """
+    return False, "Método OTP por e-mail desativado. Use o desafio criptográfico do Enclave.", 410, None
     email = (email or "").strip().lower()
     allowed_email = _get_allowed_dev_email()
     if not allowed_email or email != allowed_email:
@@ -331,41 +331,223 @@ def verify_otp(email: str, code: str, client_ip: str) -> Tuple[bool, str, int, O
     return True, "Autenticação multifator validada com sucesso.", 200, session_token
 
 
-def is_dev_session_valid(session_token: str) -> bool:
+def _get_enclave_session_key() -> bytes:
+    secret = getattr(settings, 'SECRET_KEY', '') or ''
+    if not secret:
+        raise RuntimeError("settings.SECRET_KEY não configurado.")
+    return hashlib.sha256(f"tupilingo_enclave_session_v2:{secret}".encode('utf-8')).digest()
+
+
+def _sign_session_token(token_id: str, user_sub: str, exp_ts: int, ip_hash: str) -> str:
+    msg = f"{token_id}:{user_sub}:{exp_ts}:{ip_hash}".encode('utf-8')
+    return hmac.new(_get_enclave_session_key(), msg, hashlib.sha512).hexdigest()
+
+
+def verify_totp(secret_b32: str, code: str, user_sub: str) -> bool:
+    """Valida TOTP RFC 6238 (janela +-1 step de 30s) com bloqueio anti-replay."""
+    import base64
+    import struct
+    code = (code or '').strip()
+    if len(code) != 6 or not code.isdigit() or not secret_b32:
+        return False
+    try:
+        padded = secret_b32.strip().upper() + '=' * ((8 - len(secret_b32.strip()) % 8) % 8)
+        key = base64.b32decode(padded, casefold=True)
+    except Exception:
+        return False
+
+    current_step = int(time.time() // 30)
+    r = get_redis_client()
+    for offset in (-1, 0, 1):
+        step = current_step + offset
+        msg = struct.pack('>Q', step)
+        digest = hmac.new(key, msg, hashlib.sha1).digest()
+        pos = digest[-1] & 0x0F
+        truncated = struct.unpack('>I', digest[pos:pos + 4])[0] & 0x7FFFFFFF
+        expected = f"{truncated % 1000000:06d}"
+        if hmac.compare_digest(expected, code):
+            replay_key = f"totp:used:{user_sub}:{step}"
+            if r:
+                if not r.set(replay_key, '1', nx=True, ex=90):
+                    return False
+            else:
+                now = time.time()
+                exp = _memory_store.get(replay_key, 0)
+                if now < exp:
+                    return False
+                _memory_store[replay_key] = now + 90
+            return True
+    return False
+
+
+def issue_dev_challenge(user_sub: str, client_ip: str) -> Tuple[str, int, bool]:
+    """Emite desafio criptográfico (nonce 32 bytes + timestamp) vinculado a (user_sub, ip_hash) com TTL 120s."""
+    import os
+    nonce = secrets.token_hex(32)
+    ts = int(time.time())
+    ip_hash = _get_ip_hash(client_ip)
+    challenge_key = f"enclave:challenge:{user_sub}:{nonce}"
+    payload = f"{ts}:{ip_hash}"
+    r = get_redis_client()
+    if r:
+        r.set(challenge_key, payload, ex=120)
+    else:
+        _memory_store[challenge_key] = (payload, time.time() + 120)
+    totp_secret = getattr(settings, 'DEV_TOTP_SECRET', None) or os.environ.get('DEV_TOTP_SECRET', '')
+    return nonce, ts, bool(totp_secret.strip())
+
+
+def verify_dev_challenge(
+    user_sub: str,
+    challenge_nonce: str,
+    proof_hex: str,
+    client_ip: str,
+    totp_code: str = "",
+) -> Tuple[bool, str, int, Optional[str]]:
+    """Valida Fator 1 (PBKDF2-HMAC-SHA256 + HMAC-SHA512) e Fator 2 (TOTP RFC 6238) emitindo X-Dev-Session assinado."""
+    import os
+    if not user_sub or not challenge_nonce or not proof_hex:
+        return False, "Parâmetros de desafio ausentes.", 400, None
+
+    r = get_redis_client()
+    ip_hash = _get_ip_hash(client_ip)
+
+    # Rate limit por IP (5 req/min)
+    if r:
+        ip_req_key = f"enclave:ratelimit:ip:{ip_hash}"
+        reqs = r.incr(ip_req_key)
+        if reqs == 1:
+            r.expire(ip_req_key, 60)
+        if reqs > RATE_LIMIT_PER_MINUTE:
+            return False, "Taxa limite de requisições excedida.", 429, None
+    else:
+        now = time.time()
+        rl_key = f"enclave:ratelimit:ip:{ip_hash}"
+        count, exp = _memory_store.get(rl_key, (0, now + 60))
+        if now >= exp:
+            count, exp = 0, now + 60
+        count += 1
+        _memory_store[rl_key] = (count, exp)
+        if count > RATE_LIMIT_PER_MINUTE:
+            return False, "Taxa limite de requisições excedida.", 429, None
+
+    # Recupera e queima o nonce imediatamente (anti-replay)
+    challenge_key = f"enclave:challenge:{user_sub}:{challenge_nonce}"
+    if r:
+        raw_val = r.get(challenge_key)
+        r.delete(challenge_key)
+    else:
+        entry = _memory_store.pop(challenge_key, None)
+        raw_val = entry[0] if entry and time.time() < entry[1] else None
+
+    if not raw_val or ':' not in raw_val:
+        return False, "Desafio inválido ou expirado.", 401, None
+
+    ts_str, stored_ip_hash = raw_val.split(':', 1)
+    if not hmac.compare_digest(stored_ip_hash, ip_hash):
+        return False, "Origem do desafio incompatível.", 401, None
+
+    # Deriva chave Fator 1
+    master_key_hex = getattr(settings, 'DEV_MASTER_KEY_HEX', None) or os.environ.get('DEV_MASTER_KEY_HEX', '')
+    if master_key_hex.strip():
+        derived_key = bytes.fromhex(master_key_hex.strip())
+    else:
+        expected_passcode = getattr(settings, 'DEV_MASTER_PASSCODE', None) or os.environ.get('DEV_MASTER_PASSCODE', '')
+        if not expected_passcode:
+            return False, "Configuração de segurança incompleta no servidor.", 500, None
+        derived_key = hashlib.pbkdf2_hmac(
+            'sha256',
+            expected_passcode.strip().encode('utf-8'),
+            f"tupilingo-enclave-v2:{user_sub}".encode('utf-8'),
+            100000,
+            dklen=32,
+        )
+
+    expected_proof = hmac.new(
+        derived_key,
+        f"{challenge_nonce}:{ts_str}:{user_sub}".encode('utf-8'),
+        hashlib.sha512,
+    ).hexdigest()
+
+    if not hmac.compare_digest(expected_proof, proof_hex.strip().lower()):
+        return False, "Prova criptográfica inválida.", 401, None
+
+    # Fator 2: TOTP obrigatório se DEV_TOTP_SECRET configurado
+    totp_secret = (getattr(settings, 'DEV_TOTP_SECRET', None) or os.environ.get('DEV_TOTP_SECRET', '')).strip()
+    if totp_secret:
+        if not verify_totp(totp_secret, totp_code, user_sub):
+            return False, "Código TOTP inválido ou já utilizado.", 401, None
+
+    # Emite token de sessão assinado e vinculado
+    token_id = secrets.token_hex(16)
+    exp_ts = int(time.time()) + 1800
+    sig = _sign_session_token(token_id, user_sub, exp_ts, ip_hash)
+    session_token = f"{token_id}.{exp_ts}.{sig}"
+    sess_key = f"dev_session:{token_id}"
+    sess_val = f"{user_sub}:{ip_hash}:{exp_ts}"
+    if r:
+        r.set(sess_key, sess_val, ex=1800)
+    else:
+        _memory_store[sess_key] = (sess_val, exp_ts)
+
+    return True, "Autenticação criptográfica do Enclave validada.", 200, session_token
+
+
+def is_dev_session_valid(session_token: str, expected_user_sub: Optional[str] = None) -> bool:
     """Verifica se a sessão de desenvolvedor ainda está ativa."""
-    valid, _ = check_dev_session(session_token)
+    valid, _ = check_dev_session(session_token, expected_user_sub=expected_user_sub)
     return valid
 
 
-def check_dev_session(session_token: str) -> Tuple[bool, int]:
+def check_dev_session(session_token: str, expected_user_sub: Optional[str] = None) -> Tuple[bool, int]:
     """
-    Verifica se a sessão de desenvolvedor ainda é válida e retorna os segundos restantes (máximo 1800s / 30m).
+    Verifica assinatura HMAC, expiração, existência no Redis/memória e user_sub da sessão do Enclave.
     """
-    if not session_token:
+    if not session_token or session_token.count('.') != 2:
         return False, 0
+    token_id, exp_str, sig = session_token.split('.', 2)
+    try:
+        exp_ts = int(exp_str)
+    except ValueError:
+        return False, 0
+
+    now = int(time.time())
+    if now >= exp_ts:
+        return False, 0
+
     r = get_redis_client()
+    sess_key = f"dev_session:{token_id}"
     if r:
-        ttl = r.ttl(f"dev_session:{session_token}")
-        if ttl and ttl > 0:
-            return True, ttl
+        raw = r.get(sess_key)
+    else:
+        entry = _memory_store.get(sess_key)
+        raw = entry[0] if entry and now < entry[1] else None
+
+    if not raw or raw.count(':') != 2:
         return False, 0
-    now = time.time()
-    exp = _memory_store.get(f"dev_session:{session_token}", 0)
-    if now < exp:
-        return True, int(exp - now)
-    return False, 0
+    stored_sub, stored_ip_hash, _ = raw.split(':', 2)
+
+    if expected_user_sub and not hmac.compare_digest(stored_sub, expected_user_sub):
+        return False, 0
+
+    expected_sig = _sign_session_token(token_id, stored_sub, exp_ts, stored_ip_hash)
+    if not hmac.compare_digest(expected_sig, sig):
+        return False, 0
+
+    return True, exp_ts - now
 
 
 def revoke_dev_session(session_token: str) -> bool:
     """Revoga de forma atômica a sessão do Enclave."""
     if not session_token:
         return False
+    token_id = session_token.split('.', 1)[0]
     r = get_redis_client()
     if r:
-        r.delete(f"dev_session:{session_token}")
+        r.delete(f"dev_session:{token_id}")
     else:
-        _memory_store.pop(f"dev_session:{session_token}", None)
-    logger.info(f"[OTP Security] Sessão {session_token[:8]}... revogada.")
+        _memory_store.pop(f"dev_session:{token_id}", None)
+    logger.info(f"[OTP Security] Sessão {token_id[:8]}... revogada.")
     return True
 
 

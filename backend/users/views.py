@@ -19,7 +19,7 @@ from django_ratelimit.decorators import ratelimit
 from django.utils import timezone
 from .decorators import supabase_auth_required
 from .models import UserProfile
-from .helpers import extract_user_email, get_or_provision_user
+from .helpers import extract_user_email, get_or_provision_user, is_email_verified
 
 logger = logging.getLogger('users.views')
 
@@ -72,7 +72,7 @@ def check_user(request):
     user = UserProfile.objects.select_related('variante_ativa').filter(supabase_uid=user_id).first()
 
     # Reconciliação automática estritamente para e-mails comprovadamente verificados no token
-    if not user and email and not email.endswith('@anon.tupilingo.internal'):
+    if not user and email and not email.endswith('@anon.tupilingo.internal') and is_email_verified(request.user_data):
         existing = UserProfile.objects.select_related('variante_ativa').filter(email__iexact=email).first()
         if existing:
             logger.info(
@@ -91,7 +91,7 @@ def check_user(request):
         from nivelamento.models import TestAttempt, UserVarianteLevel
         variante = user.variante_ativa
         ja_testou = TestAttempt.objects.filter(user=user, variante=variante).exists()
-        nivel_obj = UserVarianteLevel.objects.filter(user=user, variante=variante).first()
+        nivel_obj = UserVarianteLevel.objects.filter(user=user, variante=variante).only('nivel').first()
         variante_ativa_data = {
             "id": variante.id,
             "nome": variante.nome,
@@ -133,9 +133,6 @@ def register_user(request):
     except (json.JSONDecodeError, ValueError):
         return JsonResponse({'error': 'Corpo da requisição inválido'}, status=400)
 
-    if not email and body.get('email'):
-        email = str(body.get('email', '')).strip().lower()
-
     if not email:
         final_email = f"{user_id}@anon.tupilingo.internal"
     else:
@@ -152,9 +149,18 @@ def register_user(request):
         source = 'outro'
 
     motivation = body.get('motivation', '').strip()[:100]
-    daily_goal_minutes = int(body.get('daily_goal_minutes') or 5)
-    demo_xp = int(body.get('demo_earned_xp') or 0)
-    demo_conchas = int(body.get('demo_earned_conchas') or 0)
+    try:
+        daily_goal_minutes = max(1, min(120, int(body.get('daily_goal_minutes') or 5)))
+    except (ValueError, TypeError):
+        daily_goal_minutes = 5
+    try:
+        demo_xp = max(0, min(100, int(body.get('demo_earned_xp') or 0)))
+    except (ValueError, TypeError):
+        demo_xp = 0
+    try:
+        demo_conchas = max(0, min(50, int(body.get('demo_earned_conchas') or 0)))
+    except (ValueError, TypeError):
+        demo_conchas = 0
 
     variante_id = body.get('variante_id')
     variante_obj = None
@@ -182,8 +188,8 @@ def register_user(request):
         existing_by_uid.save()
         return JsonResponse({"status": "Usuario ja registrado", "created": False})
 
-    # 2. Se já existe por e-mail no Django (ex: conta recriada no Supabase ou OAuth), reconcilia
-    if email and not email.endswith('@anon.tupilingo.internal'):
+    # 2. Se já existe por e-mail no Django (ex: conta recriada no Supabase ou OAuth), reconcilia se verificado
+    if email and not email.endswith('@anon.tupilingo.internal') and is_email_verified(request.user_data):
         existing_by_email = UserProfile.objects.filter(email__iexact=email).first()
         if existing_by_email:
             logger.info(
@@ -226,7 +232,7 @@ def register_user(request):
     except IntegrityError as exc:
         logger.warning("Conflito de integridade ao criar UserProfile para uid=%s: %s", user_id, exc)
         existing_user = UserProfile.objects.filter(supabase_uid=user_id).first()
-        if not existing_user and email and not email.endswith('@anon.tupilingo.internal'):
+        if not existing_user and email and not email.endswith('@anon.tupilingo.internal') and is_email_verified(request.user_data):
             existing_user = UserProfile.objects.filter(email__iexact=email).first()
             if existing_user:
                 existing_user.supabase_uid = user_id
@@ -315,7 +321,7 @@ def update_variante_ativa(request):
         # Verifica se o usuário já fez o teste para esta variante
         from nivelamento.models import TestAttempt, UserVarianteLevel
         ja_testou = TestAttempt.objects.filter(user=user, variante=variante).exists()
-        nivel_obj = UserVarianteLevel.objects.filter(user=user, variante=variante).first()
+        nivel_obj = UserVarianteLevel.objects.filter(user=user, variante=variante).only('nivel').first()
 
         logger.info("Variante ativa atualizada para uid=%s: %s", user_id, variante.codigo)
         return JsonResponse({

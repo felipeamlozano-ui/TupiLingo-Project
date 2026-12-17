@@ -88,20 +88,20 @@ class StoreService {
       }
     } catch (_) {}
 
-    final equippedTheme = prefs.getString(_scopedKey(_keyEquippedTheme)) ?? prefs.getString(_keyEquippedTheme);
+    final equippedTheme = prefs.getString(_scopedKey(_keyEquippedTheme));
     if (equippedTheme != null && equippedTheme.isNotEmpty) {
       _cachedEquipped['theme'] = equippedTheme;
     }
-    final equippedAvatar = prefs.getString(_scopedKey(_keyEquippedAvatar)) ?? prefs.getString(_keyEquippedAvatar);
+    final equippedAvatar = prefs.getString(_scopedKey(_keyEquippedAvatar));
     if (equippedAvatar != null && equippedAvatar.isNotEmpty) {
       _cachedEquipped['avatar'] = equippedAvatar;
     }
-    final equippedFrame = prefs.getString(_scopedKey(_keyEquippedFrame)) ?? prefs.getString(_keyEquippedFrame);
+    final equippedFrame = prefs.getString(_scopedKey(_keyEquippedFrame));
     if (equippedFrame != null && equippedFrame.isNotEmpty) {
       _cachedEquipped['frame'] = equippedFrame;
     }
 
-    _cachedConchas = prefs.getInt(_scopedKey(_keyUserBalanceConchas)) ?? prefs.getInt(_keyUserBalanceConchas) ?? 0;
+    _cachedConchas = prefs.getInt(_scopedKey(_keyUserBalanceConchas)) ?? 0;
     _isInitialized = true;
     equippedCosmeticsNotifier.value = Map.from(_cachedEquipped);
   }
@@ -528,33 +528,10 @@ class StoreService {
         alreadyUnlocked: data['already_unlocked'] == true,
       );
     } catch (_) {
-      // Fallback gracioso offline: deduz saldo localmente e grava desbloqueio
-      final item = canonicalCatalogJson.firstWhere(
-        (i) => i['id'] == itemId,
-        orElse: () => <String, dynamic>{},
-      );
-      if (item.isEmpty) {
-        return const StorePurchaseResult(
-          success: false,
-          message: 'Item não encontrado no catálogo.',
-          newBalance: 0,
-        );
-      }
-
-      final price = (item['price'] as num?)?.toInt() ?? 0;
-      int currentConchas = _cachedConchas;
-      try {
-        final savedStr = await SecureVault.readSecret(_scopedKey(_keyUserBalanceConchas));
-        if (savedStr != null) currentConchas = int.tryParse(savedStr) ?? _cachedConchas;
-      } catch (_) {}
-
-      final newBalance = currentConchas >= price ? currentConchas - price : 0;
-      await _recordLocalUnlock(itemId, newBalance);
-
       return StorePurchaseResult(
-        success: true,
-        message: 'Item "${item['name']}" desbloqueado com sucesso!',
-        newBalance: newBalance,
+        success: false,
+        message: 'Sem conexão com o servidor. Conecte-se à internet para concluir sua troca.',
+        newBalance: _cachedConchas,
       );
     }
   }
