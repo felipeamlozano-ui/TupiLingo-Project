@@ -1,6 +1,6 @@
 # Contributing to TupiLingo
 
-> **Aviso de Licença:** O **TupiLingo** é um software **proprietário — todos os direitos reservados** ([LICENSE](LICENSE)), de autoria exclusiva de **Felipe A. M. Lozano**. Não é permitida a cópia, redistribuição, modificação ou uso comercial/derivado sem autorização prévia e expressa por escrito. Contribuições só são aceitas mediante convite ou aprovação direta do autor.
+> **Aviso de Licença:** O **TupiLingo** é um software **proprietário — todos os direitos reservados** ([LICENSE](LICENSE)), de coautoria exclusiva de **Felipe A. M. Lozano**, **Rafael Nuintin** e **Daniel Godoi de Moraes**. Não é permitida a cópia, redistribuição, modificação ou uso comercial/derivado sem autorização prévia e expressa por escrito. Contribuições só são aceitas mediante convite ou aprovação direta dos coautores.
 
 ---
 
@@ -45,4 +45,4 @@ cd backend
 - **Nunca** commite `.env`, `.env.local`, chaves de API, tokens do Colab, bancos `.db` locais, áudios privados ou dados pessoais de usuários.
 - Mudanças em `backend/voice_pipeline/` não devem adicionar dependências pesadas de ML ao `requirements.txt` serverless da Vercel (use `requirements-colab.txt` / `requirements-ml.txt`).
 - Preencha integralmente o [template de Pull Request](.github/PULL_REQUEST_TEMPLATE.md).
-- Ao enviar uma contribuição aceita, você confirma que possui os direitos sobre o material enviado e autoriza sua incorporação ao projeto proprietário **TupiLingo** sob titularidade de **Felipe A. M. Lozano**.
+- Ao enviar uma contribuição aceita, você confirma que possui os direitos sobre o material enviado e autoriza sua incorporação ao projeto proprietário **TupiLingo** sob titularidade de **Felipe A. M. Lozano**, **Rafael Nuintin** e **Daniel Godoi de Moraes**.

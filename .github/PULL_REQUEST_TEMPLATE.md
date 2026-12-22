@@ -14,4 +14,4 @@ Descreva objetivamente a alteração realizada e o contexto.
 - [ ] Nenhum segredo (`.env`, tokens, chaves Supabase, `X-Colab-Token` real) incluído no diff
 - [ ] Dependências pesadas de ML mantidas fora do `requirements.txt` serverless da Vercel
 - [ ] Acessibilidade (WCAG) / segurança / compatibilidade offline verificadas quando aplicável
-- [ ] Contribuição respeita a [LICENSE](LICENSE) proprietária (todos os direitos reservados — **Felipe A. M. Lozano**)
+- [ ] Contribuição respeita a [LICENSE](LICENSE) proprietária (todos os direitos reservados — **Felipe A. M. Lozano**, **Rafael Nuintin** e **Daniel Godoi de Moraes**)

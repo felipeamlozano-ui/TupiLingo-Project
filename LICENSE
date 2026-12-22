@@ -1,11 +1,12 @@
 PROPRIETARY SOFTWARE LICENSE — ALL RIGHTS RESERVED
 
-Copyright (c) 2026 Felipe A. M. Lozano. All rights reserved.
+Copyright (c) 2026 Felipe A. M. Lozano, Rafael Nuintin, and Daniel Godoi de Moraes. All rights reserved.
 
 This repository, including all source code, binaries, architecture, algorithms,
 neural/acoustic voice pipelines, phonetic models, datasets, pedagogical content,
 assets, audio files, documentation, and designs (collectively, the "Software"),
-is the exclusive proprietary intellectual property of Felipe A. M. Lozano.
+is the exclusive proprietary intellectual property of Felipe A. M. Lozano,
+Rafael Nuintin, and Daniel Godoi de Moraes (collectively, the "Authors").
 
 1. No License Granted
    No license or right of any kind is granted to any person or entity, whether
@@ -13,8 +14,9 @@ is the exclusive proprietary intellectual property of Felipe A. M. Lozano.
    in writing and signed by the copyright holder.
 
 2. Prohibited Actions
-   Without prior, explicit, written authorization from Felipe A. M. Lozano, you
-   are strictly prohibited from:
+   Without prior, explicit, written authorization from the Authors (Felipe A. M.
+   Lozano, Rafael Nuintin, and Daniel Godoi de Moraes), you are strictly
+   prohibited from:
    - Copying, reproducing, mirroring, or cloning the Software in whole or in part;
    - Modifying, adapting, translating, or creating derivative works based on the Software;
    - Distributing, publishing, sharing, sublicensing, leasing, lending, selling,
@@ -28,10 +30,11 @@ is the exclusive proprietary intellectual property of Felipe A. M. Lozano.
      notices contained in the Software.
 
 3. Authorship & Intellectual Property
-   Felipe A. M. Lozano is the sole author and owner of the Software. Public
-   visibility of this repository on GitHub (if applicable) is provided solely
-   for viewing/reference and does NOT grant permission to copy, reuse, fork for
-   redistribution, or exploit the Software in any way.
+   Felipe A. M. Lozano, Rafael Nuintin, and Daniel Godoi de Moraes are the
+   co-authors and rightful owners of the Software. Public visibility of this
+   repository on GitHub (if applicable) is provided solely for viewing/reference
+   and does NOT grant permission to copy, reuse, fork for redistribution, or
+   exploit the Software in any way.
 
 4. Disclaimer of Warranty & Limitation of Liability
    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR

@@ -24,7 +24,7 @@ Examples of unacceptable behavior:
 
 ## Enforcement
 
-Project maintainers (led by **Felipe A. M. Lozano**) are responsible for enforcing these standards and may remove comments, restrict access, or report violations where appropriate.
+Project maintainers (led by **Felipe A. M. Lozano**, **Rafael Nuintin**, and **Daniel Godoi de Moraes**) are responsible for enforcing these standards and may remove comments, restrict access, or report violations where appropriate.
 
 To report unacceptable behavior privately, use GitHub's private reporting channels or contact `@felipeamlozano-ui`.
 

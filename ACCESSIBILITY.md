@@ -43,4 +43,4 @@ We aim to acknowledge accessibility reports within **72 hours** and address conf
 
 ---
 
-*Authored by **Felipe A. M. Lozano** — Copyright (c) 2026 All rights reserved ([LICENSE](LICENSE)).*
+*Co-authored by **Felipe A. M. Lozano**, **Rafael Nuintin**, and **Daniel Godoi de Moraes** — Copyright (c) 2026 All rights reserved ([LICENSE](LICENSE)).*
