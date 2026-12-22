@@ -1,0 +1,45 @@
+PROPRIETARY SOFTWARE LICENSE — ALL RIGHTS RESERVED
+
+Copyright (c) 2026 Felipe A. M. Lozano. All rights reserved.
+
+This repository, including all source code, binaries, architecture, algorithms,
+neural/acoustic voice pipelines, phonetic models, datasets, pedagogical content,
+assets, audio files, documentation, and designs (collectively, the "Software"),
+is the exclusive proprietary intellectual property of Felipe A. M. Lozano.
+
+1. No License Granted
+   No license or right of any kind is granted to any person or entity, whether
+   express, implied, by estoppel, or otherwise, except as explicitly authorized
+   in writing and signed by the copyright holder.
+
+2. Prohibited Actions
+   Without prior, explicit, written authorization from Felipe A. M. Lozano, you
+   are strictly prohibited from:
+   - Copying, reproducing, mirroring, or cloning the Software in whole or in part;
+   - Modifying, adapting, translating, or creating derivative works based on the Software;
+   - Distributing, publishing, sharing, sublicensing, leasing, lending, selling,
+     or otherwise transferring the Software or any portion of it to third parties;
+   - Using the Software for commercial, educational, research, AI/ML training,
+     scraping, or any other purpose;
+   - Reverse engineering, decompiling, disassembling, or attempting to derive
+     source code, model weights, phonetic mappings, or proprietary assets from
+     the Software;
+   - Removing, obscuring, or altering any copyright, authorship, or proprietary
+     notices contained in the Software.
+
+3. Authorship & Intellectual Property
+   Felipe A. M. Lozano is the sole author and owner of the Software. Public
+   visibility of this repository on GitHub (if applicable) is provided solely
+   for viewing/reference and does NOT grant permission to copy, reuse, fork for
+   redistribution, or exploit the Software in any way.
+
+4. Disclaimer of Warranty & Limitation of Liability
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+   AUTHOR OR COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER
+   LIABILITY ARISING FROM OR IN CONNECTION WITH THE SOFTWARE.
+
+5. Inquiries & Licensing Requests
+   For written authorization, commercial licensing, or partnership inquiries,
+   contact the author via GitHub: https://github.com/felipeamlozano-ui

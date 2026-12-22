@@ -1,0 +1,41 @@
+name: Feature Request
+description: Sugerir melhoria de UX, conteúdo pedagógico em Tupi, acessibilidade, performance ou pipeline de voz.
+title: "[feat]: "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Área
+      options:
+        - Frontend (Flutter)
+        - Backend / API
+        - Pipeline de Voz / Fonética
+        - Conteúdo Pedagógico / Tupi Antigo
+        - Acessibilidade (WCAG)
+        - Performance / Segurança
+        - Outro
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problema ou oportunidade
+      description: Qual necessidade do usuário ou do projeto isso resolve?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposta
+      description: Descreva claramente a funcionalidade ou melhoria sugerida.
+    validations:
+      required: true
+
+  - type: textarea
+    id: criteria
+    attributes:
+      label: Critérios de aceite (opcional)
+      placeholder: "- Funciona offline via outbox\n- Mantém contraste WCAG\n- Não adiciona dependências pesadas na Vercel"

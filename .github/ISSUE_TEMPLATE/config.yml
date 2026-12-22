@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Licença Proprietária (Todos os Direitos Reservados)
+    url: https://github.com/felipeamlozano-ui/TupiLingo-Project/blob/main/LICENSE
+    about: Leia os termos de autoria e proteção de propriedade intelectual antes de interagir com o código.
+  - name: Reportar vulnerabilidade de segurança (privado)
+    url: https://github.com/felipeamlozano-ui/TupiLingo-Project/security/advisories/new
+    about: Nunca publique credenciais, falhas de autenticação ou vulnerabilidades em issues abertas.

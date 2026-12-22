@@ -1,0 +1,60 @@
+name: Bug Report
+description: Reportar erro no app Flutter, backend, pipeline de voz, OCR, conteúdo pedagógico ou infraestrutura.
+title: "[bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Obrigado por reportar um problema no **TupiLingo**! **Não inclua senhas, tokens, `.env`, e-mails reais ou dados pessoais.**
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Área afetada
+      options:
+        - Frontend (Flutter)
+        - Backend (API / Django)
+        - Autenticação / Segurança / OTP
+        - Pipeline de Voz / Colab / Áudio
+        - Conteúdo Pedagógico / Filologia Tupi
+        - OCR / Ingestão
+        - Native Engine (Rust / wgpu)
+        - Supabase / Migrações
+        - QA / CI / Deploy
+        - Outro
+    validations:
+      required: true
+
+  - type: input
+    id: env
+    attributes:
+      label: Ambiente / Plataforma
+      placeholder: "Android 15 / Web / Windows | versão do app ou commit"
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: Descrição do problema
+      description: Explique o que aconteceu e o que era esperado.
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Passos para reproduzir
+      placeholder: |
+        1. Abra a tela / endpoint '...'
+        2. Execute '...'
+        3. Observe o erro '...'
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs / Capturas (sanitizados)
+      render: shell
