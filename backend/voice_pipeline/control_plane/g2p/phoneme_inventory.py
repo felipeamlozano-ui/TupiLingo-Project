@@ -386,13 +386,27 @@ def is_tupi_exclusive(symbol: str) -> bool:
     return normalized in TUPI_EXCLUSIVE_PHONEMES
 
 
-def tokenize_ipa(ipa_str: str) -> list[str]:
-    """Remove delimitadores IPA e segmenta gulosamente (longest-match) os fonemas."""
+def tokenize_ipa(ipa_str: str, *, keep_word_spaces: bool = False) -> list[str]:
+    """Remove delimitadores IPA e segmenta gulosamente (longest-match) os fonemas.
+
+    Args:
+        ipa_str: Transcrição IPA de entrada (com ou sem `/.../`, acentos e pontuação).
+        keep_word_spaces: Quando `False` (padrão), remove espaços para manter compatibilidade
+            com métricas de PER (`gate2_per.py`, `phonetic_verifier.py`). Quando `True`,
+            preserva `" "` como token único separador de palavras (colapsando espaços
+            múltiplos e aplicando `strip()`).
+    """
     if not ipa_str:
         return []
 
     normalized = unicodedata.normalize("NFC", ipa_str)
-    cleaned = "".join(ch for ch in normalized if ch not in _IPA_BOUNDARY_CHARS)
+    if keep_word_spaces:
+        # Remove pontuação/delimitadores IPA preservando espaços entre palavras.
+        boundary_no_space = _IPA_BOUNDARY_CHARS - {" ", "\t", "\n", "\r"}
+        cleaned = "".join(" " if ch in ("\t", "\n", "\r") else ch for ch in normalized if ch not in boundary_no_space)
+        cleaned = " ".join(cleaned.split())
+    else:
+        cleaned = "".join(ch for ch in normalized if ch not in _IPA_BOUNDARY_CHARS)
     if not cleaned:
         return []
 
@@ -400,6 +414,11 @@ def tokenize_ipa(ipa_str: str) -> list[str]:
     idx = 0
     length = len(cleaned)
     while idx < length:
+        if keep_word_spaces and cleaned[idx] == " ":
+            tokens.append(" ")
+            idx += 1
+            continue
+
         matched: str | None = None
         for multi in MULTI_CODEPOINT_PHONEMES:
             if cleaned.startswith(multi, idx):
