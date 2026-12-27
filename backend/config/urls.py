@@ -19,4 +19,5 @@ urlpatterns = [
     path('api/v1/', include('trilha.urls')),
     # path('api/v1/world/', include('world_builder.urls')),  # Pindorama 3D (em desenvolvimento para expansão futura)
     path('api/v1/platform/', include('platform_telemetry.urls')),
+    path('api/v1/voice/', include('voice_api.urls')),
 ] + static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)

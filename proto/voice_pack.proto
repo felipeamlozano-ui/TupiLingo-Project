@@ -1,0 +1,52 @@
+syntax = "proto3";
+
+package tupilingo.voice;
+
+// Ordem obrigatória do tensor float32 `scales` na inferência ONNX RC2:
+// scales = [noise_scale, length_scale, noise_w]
+// - Normal: [0.45, 1.0, 0.6]
+// - Devagar: [0.45, 1.25, 0.6]
+message InferenceDefaults {
+  float noise_scale = 1;
+  float length_scale = 2;
+  float slow_length_scale = 3;
+  float noise_w = 4;
+  // Deve ser exatamente ["noise_scale", "length_scale", "noise_w"].
+  repeated string scales_order = 5;
+}
+
+message VoiceVariant {
+  string id = 1;
+  // Nome do arquivo `.onnx` real (sempre ONNX, nunca o bundle `.zip`).
+  string filename = 2;
+  string download_url = 3;
+  // Digest SHA-256 em hexadecimal minúsculo (64 caracteres) do arquivo `.onnx` real.
+  string sha256 = 4;
+  // Tamanho em bytes do arquivo `.onnx` real.
+  int64 size_bytes = 5;
+  bool is_default = 6;
+  bool ready_for_download = 7;
+  // Campos opcionais do bundle `.zip` quando distribuído empacotado.
+  string bundle_filename = 8;
+  // Digest SHA-256 em hexadecimal minúsculo (64 caracteres) do bundle `.zip`.
+  string bundle_sha256 = 9;
+  int64 bundle_size_bytes = 10;
+  // Status do acoustic gate: "PASS", "FAIL" ou "PENDING".
+  string gate_status = 11;
+  double sfm_vs_fp32_ratio = 12;
+  bool gate_passed = 13;
+}
+
+message VoicePackManifest {
+  int32 schema_version = 1;
+  string version = 2;
+  string status = 3;
+  bool ready_for_download = 4;
+  // Contrato RC2 obrigatório: 37 símbolos, "bos_eos_nopad", add_blank=false, 22050 Hz.
+  int32 vocab_size = 5;
+  string encoding_mode = 6;
+  bool add_blank = 7;
+  int32 sample_rate = 8;
+  InferenceDefaults inference = 9;
+  repeated VoiceVariant variants = 10;
+}

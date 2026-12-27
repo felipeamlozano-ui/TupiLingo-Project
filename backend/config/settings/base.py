@@ -34,6 +34,7 @@ INSTALLED_APPS = [
     'trilha',
     'world_builder',
     'platform_telemetry',
+    'voice_api',
 ]
 
 MIDDLEWARE = [

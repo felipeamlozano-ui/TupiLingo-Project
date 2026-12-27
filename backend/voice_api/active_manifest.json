@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "version": "rc2-pending",
+  "status": "awaiting_rc2_export",
+  "ready_for_download": false,
+  "vocab_size": 37,
+  "encoding_mode": "bos_eos_nopad",
+  "add_blank": false,
+  "sample_rate": 22050,
+  "inference": {
+    "noise_scale": 0.45,
+    "length_scale": 1.0,
+    "slow_length_scale": 1.25,
+    "noise_w": 0.6,
+    "scales_order": [
+      "noise_scale",
+      "length_scale",
+      "noise_w"
+    ]
+  },
+  "variants": [
+    {
+      "id": "mixed_int8",
+      "filename": "tupi_rc2_mixed_int8.onnx",
+      "download_url": "",
+      "sha256": "",
+      "size_bytes": 0,
+      "is_default": true,
+      "ready_for_download": false,
+      "gate_status": "PENDING",
+      "gate_passed": false
+    },
+    {
+      "id": "fp16",
+      "filename": "tupi_rc2_fp16.onnx",
+      "download_url": "",
+      "sha256": "",
+      "size_bytes": 0,
+      "is_default": false,
+      "ready_for_download": false,
+      "gate_status": "PENDING",
+      "gate_passed": false
+    }
+  ]
+}

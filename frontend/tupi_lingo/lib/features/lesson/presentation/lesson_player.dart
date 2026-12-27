@@ -11,6 +11,9 @@ import 'widgets/exercises/multiple_choice_view.dart';
 import 'widgets/exercises/fill_in_the_blank_view.dart';
 import 'widgets/exercises/matching_columns_view.dart';
 import '../../../../core/audio/audio_manager.dart';
+import '../../voice/infrastructure/unavailable_neural_tts_engine.dart';
+import '../../voice/presentation/tupi_speech_controller.dart';
+import '../../voice/presentation/voice_audio_button.dart';
 
 /// Normaliza o status de validação retornado pelo backend.
 /// Aceita tanto o formato canônico inglês ('correct', 'almost', 'wrong')
@@ -69,17 +72,22 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> with TickerProv
   // Controles de animação para transições (opcional, mas deixa bonito)
   late AnimationController _progressController;
   late Animation<double> _progressAnimation;
+  late final TupiSpeechController _speechController;
 
   @override
   void initState() {
     super.initState();
     _progressController = AnimationController(vsync: this, duration: const Duration(milliseconds: 300));
     _progressAnimation = Tween<double>(begin: 0.0, end: 0.0).animate(_progressController);
+    _speechController = TupiSpeechController(
+      engine: UnavailableNeuralTtsEngine(),
+    );
     _fetchLesson();
   }
 
   @override
   void dispose() {
+    _speechController.dispose();
     _progressController.dispose();
     super.dispose();
   }
@@ -281,6 +289,7 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> with TickerProv
   }
 
   void _nextItem() {
+    _speechController.stop();
     if (_currentIndex < _items.length - 1) {
       setState(() {
         _currentIndex++;
@@ -966,6 +975,13 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> with TickerProv
                           ),
                         ),
                       ],
+                      if (palavraTupi.trim().isNotEmpty) ...[
+                        const SizedBox(height: 14),
+                        VoiceAudioButton(
+                          text: palavraTupi,
+                          controller: _speechController,
+                        ),
+                      ],
                       const SizedBox(height: 18),
                       Container(
                         height: 2,
@@ -1028,6 +1044,12 @@ class _LessonPlayerScreenState extends State<LessonPlayerScreen> with TickerProv
                                     fontWeight: FontWeight.w700,
                                     color: _TupiColors.accent,
                                   ),
+                                ),
+                                const SizedBox(height: 8),
+                                VoiceAudioButton(
+                                  text: exemploTupi,
+                                  controller: _speechController,
+                                  compact: true,
                                 ),
                               ],
                               if (exemploPt.isNotEmpty) ...[
