@@ -7,6 +7,7 @@ import math
 import re
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 EXPECTED_VOCAB_SIZE = 37
 EXPECTED_ENCODING_MODE = "bos_eos_nopad"
@@ -126,6 +127,16 @@ def validate_manifest(manifest: dict[str, Any]) -> dict[str, Any]:
             validate_safe_segment(variant.get("id"), f"variants[{idx}].id")
             validate_safe_segment(variant.get("filename"), f"variants[{idx}].filename")
 
+            download_url = variant.get("download_url", "")
+            if not isinstance(download_url, str):
+                raise ValueError(f"variants[{idx}].download_url deve ser string.")
+            if download_url.strip():
+                url_path = urlparse(download_url.strip()).path.lower()
+                if not url_path.endswith(".onnx"):
+                    raise ValueError(
+                        f"variants[{idx}].download_url deve apontar para arquivo '.onnx' direto: {download_url!r}."
+                    )
+
             sha256 = variant.get("sha256", "")
             ready = variant.get("ready_for_download", False)
             if not isinstance(ready, bool):
@@ -155,6 +166,10 @@ def validate_manifest(manifest: dict[str, Any]) -> dict[str, Any]:
                 raise ValueError(
                     f"variants[{idx}].bundle_size_bytes deve ser inteiro não negativo."
                 )
+
+            bundle_url = variant.get("bundle_url")
+            if bundle_url is not None and not isinstance(bundle_url, str):
+                raise ValueError(f"variants[{idx}].bundle_url deve ser string.")
 
             gate_status = variant.get("gate_status")
             if gate_status is not None and gate_status not in _ALLOWED_GATE_STATUSES:

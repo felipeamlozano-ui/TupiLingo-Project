@@ -316,6 +316,22 @@ backend/clean_test_users.py
 backend/ocr_pipeline/smoke_test_gpu.py
 backend/ocr_pipeline/test_pipeline_units.py
 
+# Exceções explícitas: testes rastreados da voz RC2 e voice_api
+!frontend/tupi_lingo/test/
+frontend/tupi_lingo/test/*
+!frontend/tupi_lingo/test/fixtures/
+!frontend/tupi_lingo/test/fixtures/g2p_golden_cases.json
+!frontend/tupi_lingo/test/g2p_golden_test.dart
+!frontend/tupi_lingo/test/voice/
+!frontend/tupi_lingo/test/voice/rc2_voice_pipeline_test.dart
+!backend/voice_api/tests/
+!backend/voice_api/tests/__init__.py
+!backend/voice_api/tests/test_voice_manifest_api.py
+!backend/voice_pipeline/tests/
+backend/voice_pipeline/tests/*
+!backend/voice_pipeline/tests/test_rc2_pipeline_and_g2p.py
+!backend/voice_pipeline/tests/test_package_rc2_voice_pack.py
+
 # Diagnósticos, Relatórios e Auditorias (Documentos e Saídas)
 *diagnostico*.md
 *diagnostico*.json

@@ -120,7 +120,20 @@ class SynthesizedAudioCache {
   }
 
   Future<void> _ensureInitializedLocked() {
-    return _initFuture ??= _doInitialize();
+    final existing = _initFuture;
+    if (existing != null) {
+      return existing;
+    }
+    late final Future<void> created;
+    created = _doInitialize().catchError((Object error, StackTrace stackTrace) {
+      // Permite retry automático na próxima chamada após falha transitória de I/O.
+      if (identical(_initFuture, created)) {
+        _initFuture = null;
+      }
+      Error.throwWithStackTrace(error, stackTrace);
+    });
+    _initFuture = created;
+    return created;
   }
 
   Future<void> ensureInitialized() {

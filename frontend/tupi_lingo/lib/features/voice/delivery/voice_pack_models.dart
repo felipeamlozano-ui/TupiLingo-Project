@@ -197,6 +197,7 @@ class VoiceVariant {
     this.bundleFilename,
     this.bundleSha256,
     this.bundleSizeBytes,
+    this.bundleUrl,
     this.gateStatus,
     this.sfmVsFp32Ratio,
     this.gatePassed,
@@ -268,18 +269,30 @@ class VoiceVariant {
     final bundleSha256 = rawBundleSha?.toString().trim().toLowerCase();
     final rawBundleFilename = json['bundle_filename'];
     final bundleFilename = rawBundleFilename?.toString();
+    final rawBundleUrl = json['bundle_url'];
+    final bundleUrl = rawBundleUrl?.toString().trim();
+
+    final downloadUrl = (json['download_url'] ?? '').toString().trim();
+    if (downloadUrl.isNotEmpty) {
+      final parsedUri = Uri.tryParse(downloadUrl);
+      final targetPath = (parsedUri?.path ?? downloadUrl).toLowerCase();
+      if (!targetPath.endsWith('.onnx')) {
+        throw FormatException(
+          'variant.download_url deve apontar para arquivo ".onnx" direto: $downloadUrl.',
+        );
+      }
+    }
 
     return VoiceVariant(
       id: id,
       filename: filename,
-      downloadUrl: (json['download_url'] ?? '').toString(),
+      downloadUrl: downloadUrl,
       sha256: sha256,
       sizeBytes: rawSize.toInt(),
       isDefault: json['is_default'] == true,
       readyForDownload: json['ready_for_download'] is bool
           ? json['ready_for_download'] as bool
-          : ((json['download_url'] ?? '').toString().isNotEmpty &&
-              sha256.isNotEmpty),
+          : (downloadUrl.isNotEmpty && sha256.isNotEmpty),
       bundleFilename:
           (bundleFilename != null && bundleFilename.isNotEmpty)
               ? bundleFilename
@@ -287,6 +300,8 @@ class VoiceVariant {
       bundleSha256:
           (bundleSha256 != null && bundleSha256.isNotEmpty) ? bundleSha256 : null,
       bundleSizeBytes: rawBundleSize?.toInt(),
+      bundleUrl:
+          (bundleUrl != null && bundleUrl.isNotEmpty) ? bundleUrl : null,
       gateStatus: gateStatus,
       sfmVsFp32Ratio: sfmRatio,
       gatePassed: json['gate_passed'] is bool ? json['gate_passed'] as bool : null,
@@ -304,6 +319,7 @@ class VoiceVariant {
   final String? bundleFilename;
   final String? bundleSha256;
   final int? bundleSizeBytes;
+  final String? bundleUrl;
   final String? gateStatus;
   final double? sfmVsFp32Ratio;
   final bool? gatePassed;
@@ -320,6 +336,7 @@ class VoiceVariant {
         if (bundleFilename != null) 'bundle_filename': bundleFilename,
         if (bundleSha256 != null) 'bundle_sha256': bundleSha256,
         if (bundleSizeBytes != null) 'bundle_size_bytes': bundleSizeBytes,
+        if (bundleUrl != null) 'bundle_url': bundleUrl,
         if (gateStatus != null) 'gate_status': gateStatus,
         if (sfmVsFp32Ratio != null) 'sfm_vs_fp32_ratio': sfmVsFp32Ratio,
         if (gatePassed != null) 'gate_passed': gatePassed,

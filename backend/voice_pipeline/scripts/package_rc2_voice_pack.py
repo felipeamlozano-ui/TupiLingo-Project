@@ -825,7 +825,9 @@ def package_rc2_voice_packs(
         zip_sha256 = sha256_file(zip_path).lower()
         zip_size_bytes = zip_path.stat().st_size
         onnx_sha256_lower = onnx_sha256.lower()
-        download_url = f"{base_url}/{zip_filename}" if base_url else zip_filename
+        # Contrato 5b: download_url aponta sempre diretamente para o arquivo .onnx (1:1 com filename/sha256/size_bytes).
+        download_url = f"{base_url}/{onnx_path.name}" if base_url else onnx_path.name
+        bundle_url = f"{base_url}/{zip_filename}" if base_url else zip_filename
         raw_gate_status = str(summary["gate_status"] or "PENDING").upper()
         gate_status = raw_gate_status if raw_gate_status in ("PASS", "FAIL", "PENDING") else "PENDING"
 
@@ -838,6 +840,7 @@ def package_rc2_voice_packs(
                 "bundle_filename": zip_filename,
                 "bundle_sha256": zip_sha256,
                 "bundle_size_bytes": zip_size_bytes,
+                "bundle_url": bundle_url,
                 "download_url": download_url,
                 "is_default": variant_id == DEFAULT_VARIANT_ID,
                 "ready_for_download": gate_status == "PASS",
@@ -916,7 +919,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-sfm-ratio", type=float, default=MAX_SFM_REGRESSION_RATIO)
     parser.add_argument("--rc1-wav-dir", help="Opcional: pasta com WAVs de referência da RC1_clean.")
     parser.add_argument("--rc1-report", help="Opcional: JSON de métricas da RC1_clean.")
-    parser.add_argument("--download-base-url", default="", help="Prefixo URL opcional para os .zip no manifesto.")
+    parser.add_argument("--download-base-url", default="", help="Prefixo URL opcional para download direto do .onnx (e bundle_url do .zip) no manifesto.")
     args = parser.parse_args(argv)
 
     manifest = package_rc2_voice_packs(

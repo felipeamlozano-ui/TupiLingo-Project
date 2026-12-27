@@ -37,6 +37,13 @@ jobs:
       - name: Type check with MyPy
         run: mypy backend/ --strict --ignore-missing-imports --explicit-package-bases || true
 
+      - name: Run Voice RC2 & API Contract Tests
+        env:
+          PYTHONPATH: backend
+        run: |
+          pytest -q backend/voice_api/tests backend/voice_pipeline/tests/test_package_rc2_voice_pack.py backend/voice_pipeline/tests/test_rc2_pipeline_and_g2p.py
+          python backend/manage.py check
+
       - name: Run Tests
         env:
           DJANGO_SETTINGS_MODULE: tupilingo.settings
@@ -44,8 +51,31 @@ jobs:
           cd backend
           pytest --cov=app --cov-report=xml --ignore=scratch || true
 
+  flutter-voice-tests:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend/tupi_lingo
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Analyze RC2 Voice Module
+        run: flutter analyze lib/features/voice lib/features/lesson/presentation/lesson_player.dart test/voice
+
+      - name: Run RC2 Voice & G2P Golden Tests
+        run: flutter test test/voice/rc2_voice_pipeline_test.dart test/g2p_golden_test.dart
+
   security-scan:
-    needs: lint-and-test
+    needs: [lint-and-test, flutter-voice-tests]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code

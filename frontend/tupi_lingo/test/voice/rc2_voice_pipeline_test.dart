@@ -554,10 +554,11 @@ void main() {
         <String, dynamic>{
           'id': 'mixed_int8',
           'filename': 'tupi_rc2_mixed_int8.onnx',
-          'download_url': 'https://cdn.example.invalid/rc2_voice_pack_mixed_int8.zip',
+          'download_url': 'https://cdn.example.invalid/tupi_rc2_mixed_int8.onnx',
           'sha256': onnxSha,
           'size_bytes': 21000000,
           'bundle_filename': 'rc2_voice_pack_mixed_int8.zip',
+          'bundle_url': 'https://cdn.example.invalid/rc2_voice_pack_mixed_int8.zip',
           'bundle_sha256': bundleSha,
           'bundle_size_bytes': 19500000,
           'is_default': true,
@@ -593,6 +594,16 @@ void main() {
       },
     ];
     expect(() => VoicePackManifest.fromJson(withDupUrl), throwsFormatException);
+
+    // Reject non-.onnx download_url.
+    final withZipDownloadUrl = Map<String, dynamic>.from(json);
+    withZipDownloadUrl['variants'] = <Map<String, dynamic>>[
+      <String, dynamic>{
+        ...(json['variants'] as List<Map<String, dynamic>>).first,
+        'download_url': 'https://cdn.example.invalid/rc2_voice_pack_mixed_int8.zip',
+      },
+    ];
+    expect(() => VoicePackManifest.fromJson(withZipDownloadUrl), throwsFormatException);
 
     // Reject invalid gate_status.
     final withBadGate = Map<String, dynamic>.from(json);
@@ -834,6 +845,157 @@ void main() {
 
     controller.dispose();
     await engine.dispose();
+  });
+
+  test('13. SynthesizedAudioCache resets _initFuture on transient I/O error and recovers on retry', () async {
+    // Aponta baseDir para um arquivo regular, forçando falha de I/O ao criar diretório de cache.
+    final blockerPath = '${tempDir.path}${Platform.pathSeparator}io_blocker';
+    final blockerFile = File(blockerPath);
+    await blockerFile.writeAsString('not a directory');
+
+    final cache = SynthesizedAudioCache(baseDir: Directory(blockerPath));
+    await expectLater(cache.ensureInitialized(), throwsA(isA<FileSystemException>()));
+
+    // Remove o bloqueio e valida que a próxima chamada reinicializa com sucesso.
+    await blockerFile.delete();
+    await cache.ensureInitialized();
+
+    final key = SynthesizedAudioCache.buildCacheKey(
+      'aba',
+      'rc2-retry',
+      SpeechSpeed.normal,
+    );
+    final wav = WavEncoder.encodePcm16Mono(Float32List(256));
+    await cache.put(key, wav, modelVersion: 'rc2-retry');
+    expect(await cache.get(key), equals(wav));
+  });
+
+  test('14. VoiceVariant parses bundle_url separately from .onnx download_url and FlutterOnnxRuntimeBridge exposes contract', () async {
+    final manifestJson = <String, dynamic>{
+      'version': 'rc2-ep500',
+      'vocab_size': Rc2VoiceContract.vocabSize,
+      'encoding_mode': Rc2VoiceContract.encodingMode,
+      'add_blank': false,
+      'sample_rate': Rc2VoiceContract.sampleRate,
+      'inference': <String, dynamic>{
+        'noise_scale': Rc2VoiceContract.defaultNoiseScale,
+        'length_scale': Rc2VoiceContract.defaultLengthScale,
+        'slow_length_scale': Rc2VoiceContract.slowLengthScale,
+        'noise_w': Rc2VoiceContract.defaultNoiseW,
+        'scales_order': Rc2VoiceContract.scalesOrder,
+      },
+      'variants': <Map<String, dynamic>>[
+        <String, dynamic>{
+          'id': 'mixed_int8',
+          'filename': 'tupi_rc2_mixed_int8.onnx',
+          'download_url': 'https://cdn.example.com/tupi_rc2_mixed_int8.onnx',
+          'bundle_filename': 'rc2_voice_pack_mixed_int8.zip',
+          'bundle_url': 'https://cdn.example.com/rc2_voice_pack_mixed_int8.zip',
+          'bundle_sha256': 'b' * 64,
+          'bundle_size_bytes': 2048,
+          'sha256': 'a' * 64,
+          'size_bytes': 1024,
+          'is_default': true,
+          'ready_for_download': true,
+          'gate_status': 'PASS',
+          'gate_passed': true,
+        },
+      ],
+    };
+
+    final manifest = VoicePackManifest.fromJson(manifestJson);
+    final variant = manifest.selectVariant()!;
+    expect(variant.downloadUrl.endsWith('.onnx'), isTrue);
+    expect(variant.downloadUrl.endsWith(variant.filename), isTrue);
+    expect(variant.bundleUrl, 'https://cdn.example.com/rc2_voice_pack_mixed_int8.zip');
+    expect(variant.toJson()['bundle_url'], 'https://cdn.example.com/rc2_voice_pack_mixed_int8.zip');
+
+    // Confirma bridge real plugado (não-web), sem sessão aberta e com dispose() determinístico.
+    final bridge = FlutterOnnxRuntimeBridge();
+    expect(bridge.isSupported, isTrue);
+    expect(bridge.hasOpenSession, isFalse);
+    await expectLater(
+      bridge.synthesize(
+        inputIds: const <int>[1, 4, 2],
+        inputLength: 3,
+        scales: Float32List.fromList(<double>[0.45, 1.0, 0.6]),
+      ),
+      throwsA(isA<VoiceUnavailableException>()),
+    );
+    await bridge.dispose();
+    expect(bridge.isSupported, isFalse);
+  });
+
+  test('15. VoicePackManager blocks !manifest.readyForDownload and aborts/cleans .part on stream byte overflow', () async {
+    var httpCalled = false;
+    final notReadyClient = MockClient.streaming((req, body) async {
+      httpCalled = true;
+      return http.StreamedResponse(Stream<List<int>>.value(<int>[1, 2, 3]), 200);
+    });
+    final mgrNotReady = VoicePackManager(baseDir: tempDir, httpClient: notReadyClient);
+    final notReadyManifest = VoicePackManifest(
+      version: 'rc2-blocked',
+      vocabSize: Rc2VoiceContract.vocabSize,
+      encodingMode: Rc2VoiceContract.encodingMode,
+      addBlank: false,
+      sampleRate: Rc2VoiceContract.sampleRate,
+      inference: const InferenceDefaults(),
+      readyForDownload: false,
+      variants: <VoiceVariant>[
+        VoiceVariant(
+          id: 'mixed_int8',
+          filename: 'tupi_rc2_mixed_int8.onnx',
+          downloadUrl: 'https://cdn.example.invalid/tupi_rc2_mixed_int8.onnx',
+          sha256: 'a' * 64,
+          sizeBytes: 100,
+          isDefault: true,
+          readyForDownload: true,
+        ),
+      ],
+    );
+    final blockedStatus = await mgrNotReady.downloadAndVerify(notReadyManifest);
+    expect(blockedStatus.state, VoicePackState.error);
+    expect(httpCalled, isFalse);
+    mgrNotReady.dispose();
+
+    // Stream sends 64 bytes when variant.sizeBytes == 32 -> abort, delete .part, error.
+    var overflowCancelled = false;
+    final overflowClient = MockClient.streaming((req, body) async {
+      final stream = Stream<List<int>>.fromIterable(<List<int>>[
+        Uint8List(20),
+        Uint8List(44),
+      ]).doOnCancel(() => overflowCancelled = true);
+      return http.StreamedResponse(stream, 200, contentLength: 64);
+    });
+    final mgrOverflow = VoicePackManager(baseDir: tempDir, httpClient: overflowClient);
+    final overflowManifest = VoicePackManifest(
+      version: 'rc2-overflow',
+      vocabSize: Rc2VoiceContract.vocabSize,
+      encodingMode: Rc2VoiceContract.encodingMode,
+      addBlank: false,
+      sampleRate: Rc2VoiceContract.sampleRate,
+      inference: const InferenceDefaults(),
+      readyForDownload: true,
+      variants: <VoiceVariant>[
+        VoiceVariant(
+          id: 'mixed_int8',
+          filename: 'tupi_rc2_mixed_int8.onnx',
+          downloadUrl: 'https://cdn.example.invalid/tupi_rc2_mixed_int8.onnx',
+          sha256: 'a' * 64,
+          sizeBytes: 32,
+          isDefault: true,
+          readyForDownload: true,
+        ),
+      ],
+    );
+    final overflowStatus = await mgrOverflow.downloadAndVerify(overflowManifest);
+    expect(overflowStatus.state, VoicePackState.error);
+    expect(overflowCancelled, isTrue);
+    final partFile = File(
+      '${tempDir.path}${Platform.pathSeparator}voice_packs${Platform.pathSeparator}rc2-overflow${Platform.pathSeparator}mixed_int8${Platform.pathSeparator}tupi_rc2_mixed_int8.onnx.part',
+    );
+    expect(partFile.existsSync(), isFalse);
+    mgrOverflow.dispose();
   });
 }
 

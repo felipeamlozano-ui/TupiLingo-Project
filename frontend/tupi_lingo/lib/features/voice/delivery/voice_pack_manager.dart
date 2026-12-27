@@ -30,6 +30,7 @@ class VoicePackManager {
         _ownsHttpClient = httpClient == null || ownsHttpClient;
 
   static const String _packsDirName = 'voice_packs';
+  static const int _hardMaxDownloadBytes = 256 * 1024 * 1024;
   static final RegExp _safeSegmentRe = RegExp(r'^[A-Za-z0-9._-]+$');
   static final RegExp _sha256LowerRe = RegExp(r'^[0-9a-f]{64}$');
 
@@ -319,13 +320,15 @@ class VoicePackManager {
       );
       partFile = File('${modelFile.path}.part');
 
-      if (!variant.readyForDownload) {
+      if (!manifest.readyForDownload || !variant.readyForDownload) {
         await _deleteIfExists(partFile);
         final next = VoicePackStatus(
           state: VoicePackState.error,
           version: manifest.version,
           variant: variant,
-          errorMessage: 'Variante ainda não está disponível para download.',
+          errorMessage: !manifest.readyForDownload
+              ? 'Manifesto ainda não está pronto para download.'
+              : 'Variante ainda não está disponível para download.',
         );
         _emit(next);
         return next;
@@ -443,14 +446,35 @@ class VoicePackManager {
           variant.sizeBytes,
         );
 
+        final maxAllowedBytes =
+            variant.sizeBytes > 0 ? variant.sizeBytes : _hardMaxDownloadBytes;
+        if (received > maxAllowedBytes) {
+          await _cancelResponseStream(response.stream);
+          await _deleteIfExists(partFile);
+          final next = VoicePackStatus(
+            state: VoicePackState.error,
+            version: manifest.version,
+            variant: variant,
+            errorMessage:
+                'Download excedeu o tamanho máximo permitido ($maxAllowedBytes bytes).',
+          );
+          _emit(next);
+          return next;
+        }
+
         final sink = partFile.openWrite(
           mode: append ? FileMode.writeOnlyAppend : FileMode.write,
         );
         var abortedByDispose = false;
+        var exceededByteCap = false;
         try {
           await for (final chunk in response.stream) {
             if (_disposed) {
               abortedByDispose = true;
+              break;
+            }
+            if (received + chunk.length > maxAllowedBytes) {
+              exceededByteCap = true;
               break;
             }
             sink.add(chunk);
@@ -464,9 +488,24 @@ class VoicePackManager {
               ),
             );
           }
-          await sink.flush();
+          if (!exceededByteCap && !abortedByDispose) {
+            await sink.flush();
+          }
         } finally {
           await sink.close();
+        }
+        if (exceededByteCap) {
+          await _cancelResponseStream(response.stream);
+          await _deleteIfExists(partFile);
+          final next = VoicePackStatus(
+            state: VoicePackState.error,
+            version: manifest.version,
+            variant: variant,
+            errorMessage:
+                'Stream HTTP excedeu o limite permitido ($maxAllowedBytes bytes).',
+          );
+          _emit(next);
+          return next;
         }
         if (abortedByDispose || _disposed) {
           return _currentStatus;

@@ -34,7 +34,9 @@ from voice_pipeline.control_plane.g2p.rc2_tokens import (
 
 DEFAULT_NOISE_SCALE = 0.45
 DEFAULT_LENGTH_SCALE = 1.0
+DEFAULT_SLOW_LENGTH_SCALE = 1.25
 DEFAULT_NOISE_W = 0.6
+SCALES_ORDER = ("noise_scale", "length_scale", "noise_w")
 DEFAULT_SAMPLE_RATE = 22050
 MAX_SFM_REGRESSION_RATIO = 1.15  # Bloqueia/sinaliza se > +15% sobre FP32.
 
@@ -44,6 +46,7 @@ def build_rc2_onnx_config(
     sample_rate: int = DEFAULT_SAMPLE_RATE,
     noise_scale: float = DEFAULT_NOISE_SCALE,
     length_scale: float = DEFAULT_LENGTH_SCALE,
+    slow_length_scale: float = DEFAULT_SLOW_LENGTH_SCALE,
     noise_w: float = DEFAULT_NOISE_W,
 ) -> dict[str, Any]:
     """Constrói `.onnx.json` determinístico 1:1 com `tokens.txt` (compatível com `sherpa-onnx`)."""
@@ -60,7 +63,9 @@ def build_rc2_onnx_config(
         "inference": {
             "noise_scale": noise_scale,
             "length_scale": length_scale,
+            "slow_length_scale": slow_length_scale,
             "noise_w": noise_w,
+            "scales_order": list(SCALES_ORDER),
         },
         "phoneme_id_map": phoneme_id_map,
     }

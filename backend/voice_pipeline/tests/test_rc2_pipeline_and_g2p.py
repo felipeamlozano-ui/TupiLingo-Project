@@ -122,7 +122,10 @@ def test_export_rc2_onnx_config_exact_parity_with_tokens_txt() -> None:
     assert cfg["num_symbols"] == len(RC2_TOKENS) == 37
     assert len(cfg["phoneme_id_map"]) == len(RC2_TOKENS) == 37
     assert cfg["inference"]["noise_scale"] == 0.45
+    assert cfg["inference"]["length_scale"] == 1.0
+    assert cfg["inference"]["slow_length_scale"] == 1.25
     assert cfg["inference"]["noise_w"] == 0.6
+    assert cfg["inference"]["scales_order"] == ["noise_scale", "length_scale", "noise_w"]
     for sym, expected_id in RC2_TOKEN_TO_ID.items():
         assert cfg["phoneme_id_map"][sym] == [expected_id]
 

@@ -35,6 +35,8 @@ message VoiceVariant {
   string gate_status = 11;
   double sfm_vs_fp32_ratio = 12;
   bool gate_passed = 13;
+  // URL opcional do bundle `.zip` quando distribuído empacotado (download_url aponta sempre ao `.onnx`).
+  string bundle_url = 14;
 }
 
 message VoicePackManifest {

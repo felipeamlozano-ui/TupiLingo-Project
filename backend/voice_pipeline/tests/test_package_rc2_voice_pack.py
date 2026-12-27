@@ -150,7 +150,9 @@ def test_package_all_variants_exact_sha256_and_manifest_contract(tmp_path: Path)
         assert entry["gate_passed"] is True
         assert entry["sfm_vs_fp32_ratio"] is not None
         assert entry["ready_for_download"] is True
-        assert entry["download_url"] == f"https://example.invalid/voice/rc2/{entry['bundle_filename']}"
+        assert entry["download_url"].endswith(".onnx")
+        assert entry["download_url"] == f"https://example.invalid/voice/rc2/{entry['filename']}"
+        assert entry["bundle_url"] == f"https://example.invalid/voice/rc2/{entry['bundle_filename']}"
         assert isinstance(entry["metrics"], dict)
 
         extract_dir = tmp_path / f"extract_{variant_id}"

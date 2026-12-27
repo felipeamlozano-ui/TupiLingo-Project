@@ -36,6 +36,7 @@ dependencies:
   flutter_local_notifications: ^22.3.2
   permission_handler: ^13.0.2
   cryptography: ^2.9.0
+  flutter_onnxruntime: ^1.10.0
 
 dev_dependencies:
   flutter_test:

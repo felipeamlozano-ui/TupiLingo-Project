@@ -83,6 +83,10 @@ def test_get_voice_manifest_returns_200_and_rc2_schema() -> None:
             lambda m: m["variants"][0].__setitem__("url", "https://example.invalid/dup.zip"),
             "url",
         ),
+        (
+            lambda m: m["variants"][0].__setitem__("download_url", "https://example.invalid/pack.zip"),
+            "download_url",
+        ),
         (lambda m: m["variants"][0].__setitem__("gate_status", "INVALID"), "gate_status"),
     ],
 )
@@ -141,8 +145,12 @@ def test_package_rc2_manifest_matches_django_schema_and_onnx_contract(tmp_path: 
     assert validated["version"] == "rc2-parity"
     for v in validated["variants"]:
         assert v["filename"].endswith(".onnx")
+        assert v["download_url"].endswith(".onnx")
+        assert v["download_url"].endswith(v["filename"])
         assert "url" not in v
         assert v["bundle_filename"].endswith(".zip")
+        assert v["bundle_url"].endswith(".zip")
+        assert v["bundle_url"].endswith(v["bundle_filename"])
         assert len(v["sha256"]) == 64 and v["sha256"] == v["sha256"].lower()
         assert len(v["bundle_sha256"]) == 64 and v["bundle_sha256"] == v["bundle_sha256"].lower()
         assert v["gate_status"] in {"PASS", "FAIL", "PENDING"}
